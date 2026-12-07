@@ -1,0 +1,569 @@
+import { h, icon, iconButton, leave, popupMenu } from '../icons.js';
+import { middleClose } from '../tab-close.js';
+import { normalizeUrl } from './browser-address.mjs';
+
+// Chat (chat/chat.js) covers the panels, except while they're open on its right.
+const chatCovers = () => document.body.classList.contains('chat-on') && !document.body.classList.contains('chat-right');
+
+export class BrowserPanel {
+  constructor(app) {
+    this.app = app;
+    this.tabs = [];
+    this.nativeTabs = new Map();
+    this.active = null;
+    this.tabStrip = h('div.ptabs.browser-tabs', { role: 'tablist', 'aria-label': 'Browser tabs' });
+    this.headerEl = h('div.phead', null,
+      this.tabStrip,
+      iconButton('plus', 'New tab', () => this.newTab(), { cls: 'add-btn' }),
+      h('div.phead-spacer'),
+      iconButton('ellipsis', 'More', (_e, b) => this.menu(b)),
+      iconButton('maximize', 'Maximize panel', () => app.toggleMaximize('browser')),
+      iconButton('x', 'Close panel', () => app.closePanelFaded('browser')),
+    );
+    this.backBtn = iconButton('arrow-left', 'Back', () => this.command(this.active, 'back'));
+    this.fwdBtn = iconButton('arrow-right', 'Forward', () => this.command(this.active, 'forward'));
+    this.reloadBtn = iconButton('reload', 'Reload', () => { this.command(this.active, this.active?.loading ? 'stop' : 'reload'); });
+    this.addr = h('input.addr', { spellcheck: 'false', placeholder: 'Enter address' });
+    this.addr.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && this.navigate(this.addr.value) !== false) this.addr.blur();
+      if (e.key === 'Escape') { this.addr.value = this.active?.url || ''; this.addr.blur(); }
+    });
+    this.addr.addEventListener('focus', () => this.addr.select());
+    this.stack = h('div.wv-stack');
+    this.loadingBar = h('div.nav-loading', { hidden: true });
+    this.bodyEl = h('div.panel-body.browser-body', null,
+      h('div.navbar', null, this.backBtn, this.fwdBtn, this.reloadBtn, this.addr, this.loadingBar),
+      this.stack,
+    );
+    popupMenu.overPage = () => this.pageShowing();
+    // F12 in the panel's own bars (address bar, tabs); keys inside a page are caught by the main process.
+    for (const el of [this.headerEl, this.bodyEl]) el.addEventListener('keydown', (e) => {
+      if (e.key === 'F12' && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) { e.preventDefault(); this.devTools(); }
+    });
+    const update = state => {
+      const tab = this.tabs.find(t => t.id === state.id);
+      if (!tab || tab.mirror) return; // a host's page through Work Remote (remote/browser-mirror.js)
+      const newTab = state.url === 'about:blank';
+      const repaint = tab.title !== (state.title || 'New tab') || tab.loading !== state.loading || tab.favicon !== state.favicon;
+      const wasBlank = this.isBlank(tab);
+      Object.assign(tab, state, { title: (!newTab && state.title) || 'New tab' }); // a blank page's title is its address
+      tab.blank.style.display = newTab && !tab.native ? '' : 'none';
+      if (newTab && !tab.native && !wasBlank) { this.renderBlank(tab); this.refreshServers(); }
+      if (tab === this.active) { this.syncNav(); this.placeNative(); }
+      if (repaint) this.renderTabs();
+    };
+    window.cw.browser.onState(update);
+    window.cw.miniBrowser.onNativeState(update);
+    window.cw.miniBrowser.onNativeMoved(state => this.showMovedTab(state));
+    // A tab selected in MiniBrowser is selected here too.
+    window.cw.miniBrowser.onNativeSelect(id => {
+      const tab = this.nativeTabs.get(id);
+      if (tab && this.active !== tab) this.activate(tab);
+    });
+    window.cw.miniBrowser.onNativeReturned(id => {
+      const tab = this.nativeTabs.get(id);
+      if (!tab) return;
+      this.nativeTabs.delete(id);
+      this.closeTab(tab, this.app.api.getPanel('browser') && !tab.agentClosing);
+    });
+    window.cw.browser.onOpenTab(url => this.agentNewTab(url));
+    // Servers registered in <folder>/.work/launch.json and .claude/launch.json, listed on each new tab.
+    this.serverData = null;
+    this.starting = new Set();
+    this.serverErrors = new Map();
+    window.cw.fs.onChanged((_type, p) => { if (/[\\/]\.(work|claude)[\\/]launch\.json$/i.test(p)) this.refreshServers(); });
+  }
+
+  // Native views sit above the HTML. Menus get a view of their own.
+  pageShowing() { return !!this.active?.id && !this.active.mirror && !this.isBlank(this.active) && this.active.host.isConnected && !chatCovers(); }
+
+  trackPages() {
+    if (this.tracking) return;
+    this.tracking = true;
+    const track = () => {
+      if (!this.tabs.length) { this.tracking = false; return; }
+      this.placeNative();
+      requestAnimationFrame(track);
+    };
+    requestAnimationFrame(track);
+  }
+
+  // Tab operations do not mount Dockview or focus the address bar.
+  agentTabs() {
+    return this.tabs.map((t, index) => ({ index, title: t.title || '', url: t.url || '', active: t === this.active, fromMiniBrowser: !!t.native }));
+  }
+  agentOpenPanel() {
+    this.app.showPanel('browser', { focusBrowserAddress: false }); // in Chat, on its right, which opens too
+    if (this.app.remote?.mode === 'controlled') (this.app.remoteAsks ||= []).push({ panel: 'browser', op: 'open' }); // main.js agentPanel
+    return { opened: true };
+  }
+  async agentNewTab(url = 'about:blank') {
+    const t = this.newTab(url, false);
+    await t.created;
+    return t.id ?? null;
+  }
+  agentSelect(index) { const t = this.tabs[index]; if (!t) return null; this.activate(t); return this.agentTabs(); }
+  async agentClose(index) {
+    const t = this.tabs[index];
+    if (!t) return null;
+    await this.closeTab(t, false);
+    return this.agentTabs();
+  }
+
+  nativeCommand(action, value) {
+    return window.cw.miniBrowser.native(action, value).catch(error => this.app.toast(error.message));
+  }
+
+  showMovedTab({ browserOnly, ...state }) {
+    if (this.nativeTabs.has(state.id)) return;
+    if (browserOnly && !this.app.api.getPanel('browser')) this.app.addPanel('browser');
+    // Open in Work: only the browser, so the files button is off. The files panel keeps its tabs for when it comes back.
+    if (browserOnly && this.app.api.getPanel('files')) this.app.closePanel('files');
+    const placeholder = this.active?.url === 'about:blank' && !this.active.native
+      && !this.active.loading ? this.active : null;
+    this.activate(this.nativeTab(state));
+    if (placeholder) this.closeTab(placeholder);
+  }
+
+  nativeTab(state) {
+    const blank = h('div', { style: { display: 'none' } });
+    const host = h('div.wv-host.mini-native-slot', null, blank);
+    const tab = { ...state, host, blank, native: true };
+    this.nativeTabs.set(tab.id, tab);
+    this.stack.append(host);
+    this.tabs.push(tab);
+    this.trackPages();
+    return tab;
+  }
+
+  placeNative() {
+    // A native view sits above Work's HTML. Work's menus are drawn in a layer above
+    // it (see popupMenu). While a prompt is open, a picture of the page takes
+    // its place so the prompt can show above it.
+    // While Dockview is moving a panel, the view is simply hidden.
+    const resizing = document.body.classList.contains('resizing');
+    // Chat covers the panels unless they're open beside it; the page waits behind it.
+    const gate = document.body.classList.contains('rm-open') || chatCovers();
+    // On the PC in control of another, its own pages show; MiniBrowser tabs are set aside.
+    const remote = this.app.remote.mode === 'remote';
+    const covered = !resizing && (!!document.querySelector('.popup-menu, .prompt-overlay'));
+    // With the bars hidden, a peeking title bar pushes the page down without resizing it.
+    const bar = document.body.classList.contains('bars-hidden') ? document.getElementById('titlebar').getBoundingClientRect().bottom : 0;
+    for (const tab of this.tabs) {
+      if (!tab.id || tab.mirror || (tab.native && remote)) continue;
+      const selected = this.active === tab;
+      const showing = selected && tab.host.isConnected && !this.isBlank(tab) && tab.host.getClientRects().length;
+      if (!covered && tab.snapshot) this.unfreeze(tab);
+      if (covered && showing && !tab.snapshot) this.freeze(tab);
+      const obscured = gate || resizing || (covered && tab.snapshot?.ready);
+      const rect = showing && !obscured ? tab.host.getBoundingClientRect().toJSON() : null;
+      if (rect && bar > rect.y) rect.y = Math.round(bar);
+      const key = rect ? [rect.x, rect.y, rect.width, rect.height, devicePixelRatio].join(',') : String(selected);
+      if (tab.positionKey === key) continue;
+      tab.positionKey = key;
+      if (tab.native) window.cw.miniBrowser.placeNative(tab.id, rect, selected);
+      else window.cw.browser.place(tab.id, rect, selected);
+    }
+  }
+
+  // The live page stays until its picture is ready, so the panel never flashes blank.
+  freeze(tab) {
+    const snapshot = tab.snapshot = { ready: false };
+    const done = (url) => {
+      if (tab.snapshot !== snapshot) return;
+      if (url) tab.host.style.background = `url("${url}") 0 0 / 100% 100% no-repeat`;
+      snapshot.ready = true;
+    };
+    const take = tab.native ? window.cw.miniBrowser.native('snapshot', { id: tab.id }) : window.cw.browser.view('snapshot', tab.id);
+    take.then(done, () => done(null));
+  }
+
+  unfreeze(tab) {
+    tab.snapshot = null;
+    tab.host.style.background = '';
+  }
+
+  isBlank(t) { return t.blank.style.display !== 'none'; }
+
+  async refreshServers() {
+    if (!this.tabs.some((t) => this.isBlank(t))) return;
+    try { this.serverData = await window.cw.servers.list(); } catch { this.serverData = { servers: [] }; }
+    for (const t of this.tabs) if (this.isBlank(t)) this.renderBlank(t);
+  }
+
+  renderBlank(t) {
+    const d = this.serverData || { servers: [] };
+    const list = d.servers || [];
+    const shown = t.showAll ? list : list.slice(0, 5);
+    const card = list.length ? h('div.srv-list', null, shown.map((s) => this.serverRow(t, s))) : null;
+    const more = list.length > 5 && !t.showAll ? h('button.srv-more', { type: 'button', text: 'See all', onclick: () => { t.showAll = true; this.renderBlank(t); } }) : null;
+    const err = d.error ? h('div.srv-error', { text: d.error }) : null;
+    // One link per launch.json the folder has (.work, .claude); .work's is offered when it has none.
+    const files = d.files?.length ? d.files : d.file ? [d.file] : [];
+    const links = files.flatMap((file, i) => [i ? ' and ' : '', h('a.srv-edit', { href: '#',
+      text: file.split(/[\\/]/).slice(-2).join('/'), onclick: (e) => { e.preventDefault(); this.editLaunch(file); } })]);
+    const foot = h('div.srv-foot', null, 'Run a server to preview your app, or enter a URL.',
+      files.length ? [h('br'), 'Edit this list in ', ...links, '.'] : null);
+    t.blank.replaceChildren(h('div.srv-wrap', null, card, more, err), foot);
+  }
+
+  serverRow(t, s) {
+    const busy = this.starting.has(s.name) || s.state === 'starting';
+    const own = s.state === 'running' || s.state === 'starting';
+    const label = s.state === 'stopped' ? `Start ${s.name} and open it` : `Open ${s.name}`;
+    const play = h('button.srv-btn.srv-play' + (busy ? '.spin' : ''), { type: 'button', title: busy ? 'Starting…' : label, 'aria-label': label, disabled: busy, onclick: () => this.openServer(t, s.name) }, icon(busy ? 'loader' : 'play', 18));
+    const stop = own && !busy ? h('button.srv-btn.srv-stop', { type: 'button', title: `Stop ${s.name}`, 'aria-label': `Stop ${s.name}`, onclick: async () => { await window.cw.servers.stop(s.name); this.refreshServers(); } }, icon('square', 14)) : null;
+    const dot = !busy && s.state !== 'stopped' ? h('span.srv-dot', { title: s.state === 'running' ? 'Running (started by Work)' : 'Running' }) : null;
+    const error = this.serverErrors.get(s.name);
+    return h('div.srv-item', null,
+      h('div.srv-row', null, h('span.srv-ico', null, icon('server', 18)), h('span.srv-name', { text: s.name }), dot, h('span.srv-port', { text: ':' + s.port }), stop, play),
+      error ? h('pre.srv-row-error', { text: error }) : null);
+  }
+
+  async openServer(t, name) {
+    this.starting.add(name);
+    this.serverErrors.delete(name);
+    for (const x of this.tabs) if (this.isBlank(x)) this.renderBlank(x);
+    const r = await window.cw.servers.start(name);
+    this.starting.delete(name);
+    if (r?.url) {
+      if (this.tabs.includes(t) && this.isBlank(t)) { this.activate(t); this.navigate(r.url); }
+      else this.newTab(r.url);
+    } else this.serverErrors.set(name, r?.error || 'Could not start the server.');
+    this.refreshServers();
+  }
+
+  async editLaunch(wanted) {
+    let file = null;
+    try { file = await window.cw.servers.ensureFile(wanted); } catch (e) { return this.app.toast(String(e.message || e)); }
+    if (!file) return this.app.toast('Open a folder first.');
+    if (!this.app.api.getPanel('files')) this.app.addPanel('files');
+    await this.app.files.openFile(file, undefined, true);
+  }
+
+  async menu(anchor) {
+    const miniItems = [];
+    // Through Work Remote the pages are the host's; this PC's MiniBrowser has no part in them.
+    const status = this.mirroring || this.app.info.remoteOnly ? null : await this.nativeCommand('status');
+    if (!anchor.isConnected) return;
+    if (status?.taken) {
+      miniItems.push({ label: 'Release MiniBrowser', icon: 'release', action: () => this.nativeCommand('return', { id: status.taken, focus: true }) });
+    }
+    if (status?.available && (!status.taken || status.canTake)) {
+      miniItems.push({ label: 'Take over MiniBrowser', icon: 'globe', disabled: !status.canTake, action: () => this.nativeCommand('take') });
+    }
+    // No MiniBrowser window showing (closed to the tray, or none yet): open one at its default 3:4 size.
+    if (status && !status.available) {
+      miniItems.push({ label: 'Open MiniBrowser', icon: 'globe', action: () => this.nativeCommand('open-mini') });
+    }
+    const t = this.active;
+    popupMenu(anchor, [
+      { label: 'New tab', icon: 'plus', action: () => this.newTab() },
+      ...miniItems,
+      ...(this.mirroring || this.app.info.remoteOnly ? [] : [{ label: 'Start Dreaming', icon: 'brain', action: () => window.cw.dreaming.open() }]),
+      { label: 'Open page in system browser', icon: 'external', action: () => window.cw.openExternal(t?.url), disabled: !t || !/^https?:/.test(t?.url || '') },
+      { label: 'Developer tools', icon: 'code', hint: 'F12', action: () => this.devTools(t), disabled: !this.canDevTools(t) },
+      // Computer use is switched in it too (but not through Work Remote).
+      { label: 'Agent tools…', icon: 'terminal', action: () => this.agentTools().catch(error => this.app.toast(error.message)) },
+      '-',
+      { label: 'Close tab', icon: 'x', action: () => this.closeTab(t), disabled: !t },
+    ]);
+  }
+
+  // Agent tools, in one panel: each agent's browser and computer tools as checkboxes, computer use
+  // on or off, and links to its apps and activity. Through Work Remote: the host's agents and their
+  // browser tools only (computer use stays out of it).
+  agentTools() {
+    const away = this.mirroring;
+    return new Promise((resolve) => {
+      const body = h('div.at-body', null, h('div.at-loading', { text: 'Reading the agents…' }));
+      const close = () => { leave(overlay); document.removeEventListener('keydown', key, true); resolve(); };
+      const overlay = h('div.prompt-overlay', null, h('div.prompt-box.at-box', { role: 'dialog', 'aria-label': 'Agent tools' },
+        h('div.at-head', null, h('div.prompt-title', { text: 'Agent tools' }), iconButton('x', 'Close', close, { size: 16 })), body));
+      // Escape closes it, unless a box opened from it (Apps, Activity) is on top.
+      const key = (e) => {
+        if (e.key !== 'Escape' || [...document.querySelectorAll('.prompt-overlay')].at(-1) !== overlay) return;
+        e.stopPropagation();
+        close();
+      };
+      document.addEventListener('keydown', key, true);
+      overlay.addEventListener('mousedown', (e) => { if (e.target === overlay) close(); });
+      document.body.append(overlay);
+      const render = async () => {
+        let entries, status;
+        try { [entries, status] = await Promise.all([window.cw.agents.status(), away ? null : window.cw.computer.status()]); }
+        catch (error) { body.replaceChildren(h('div.at-note', { text: error.message })); return; }
+        if (!overlay.isConnected) return;
+        const kinds = away ? [['browser', 'Browser']] : [['browser', 'Browser'], ['computer', 'Computer']];
+        const tick = (e, kind) => {
+          const box = h('input', { type: 'checkbox', 'aria-label': `${e.label}: ${kind} tools`, disabled: !e.installed || !e.canChange });
+          box.checked = e.tools[kind].status === 'added';
+          box.addEventListener('change', async () => {
+            box.disabled = true;
+            const ok = await window.cw.agents.set(e.name, box.checked ? 'add' : 'remove', kind).catch(() => false);
+            if (!ok) await this.app.choose({ title: `Could not change ${e.label}’s ${kind} tools`, text: 'These commands do it by hand:', detail: e.tools[kind].commands, buttons: ['OK'] });
+            render();
+          });
+          return h('label.at-cell', null, box);
+        };
+        const table = h('div.at-table', { style: { gridTemplateColumns: `1fr${' 84px'.repeat(kinds.length)}` } },
+          h('span.at-th'), ...kinds.map(([, label]) => h('span.at-th.at-cell', { text: label })),
+          ...entries.flatMap((e) => [
+            h('span.at-name' + (e.installed ? '' : '.off'), null, e.label, e.installed ? null : h('span.at-note', { text: ' not installed' })),
+            ...kinds.map(([kind]) => tick(e, kind)),
+          ]));
+        const copy = h('button.at-link', { type: 'button', text: 'Copy setup commands', onclick: async () => {
+          await navigator.clipboard.writeText(entries.map((e) => kinds.map(([kind, label]) => `${e.label}, ${label.toLowerCase()} tools:\n${e.tools[kind].commands}`).join('\n\n')).join('\n\n'));
+          this.app.toast('Commands copied');
+        } });
+        const parts = [h('div.choose-text', { text: away ? 'The host’s agents. Computer use isn’t used through Work Remote.' : 'Tools agents get in Work’s terminals.' }), table, h('div.at-links', null, copy)];
+        if (!away) {
+          const on = !!status?.on;
+          const toggle = h('button.at-switch' + (on ? '.on' : ''), { type: 'button', role: 'switch', 'aria-checked': String(on), 'aria-label': 'Computer use',
+            onclick: async () => {
+              toggle.disabled = true;
+              const now = await window.cw.computer.set(!on).catch((error) => { this.app.toast(error.message); return null; });
+              if (now) this.app.toast(now.on ? 'Computer use is on' : 'Computer use is off; approvals are cleared');
+              render();
+            } }, h('i'));
+          const using = status?.control ? ` Using the mouse and keyboard now: ${status.control}.` : '';
+          parts.push(h('div.at-section', null,
+            h('div.at-switch-row', null, h('span.at-name', { text: 'Computer use' }), toggle),
+            h('div.at-note', { text: (on ? 'Agents can ask to see or use other apps; each app needs your OK in a pop-up, and moving the mouse stops them.' : 'Off. Agents can’t see or use other apps.') + using }),
+            h('div.at-links', null,
+              h('button.at-link', { type: 'button', text: 'Apps…', onclick: async () => { await this.computerApps(); render(); } }),
+              h('button.at-link', { type: 'button', text: 'Activity…', onclick: () => this.computerActivity() }))));
+        }
+        body.replaceChildren(...parts);
+      };
+      render();
+    });
+  }
+
+  // Computer use's apps: approvals now, browsers, and her never-shared list.
+  async computerApps() {
+    for (;;) {
+      const [status, settings] = await Promise.all([window.cw.computer.status(), window.cw.computer.settings()]);
+      const using = new Set(status.using || []);
+      const allowed = status.approved.map((name) => `${name} (${using.has(name) ? 'to use' : 'to look'})`);
+      const detail = [
+        'Allowed now, until their terminals close:', allowed.length ? '  ' + allowed.join('\n  ') : '  none', '',
+        'Browsers: ' + (settings.browserUse ? 'may be approved to use' : 'only looked at; web pages go through the browser tools'), '',
+        'Never shared, always: ' + settings.builtIn.join(', ') + '.',
+        'Never shared, your list: ' + (settings.neverShare.length ? settings.neverShare.join(', ') : 'empty') + '.',
+      ].join('\n');
+      const buttons = [...(allowed.length ? ['End approvals'] : []), settings.browserUse ? 'Browsers: look only' : 'Let browsers be used…',
+        'Never share an app…', ...(settings.neverShare.length ? ['Share again…'] : []), 'Back'];
+      const action = buttons[await this.app.choose({ title: 'Computer use: apps', detail, buttons })];
+      if (!action || action === 'Back') return;
+      if (action === 'End approvals') {
+        await window.cw.computer.clearApprovals();
+        this.app.toast('Approvals ended; agents must ask again');
+      } else if (action === 'Browsers: look only') {
+        await window.cw.computer.setSettings({ browserUse: false });
+      } else if (action === 'Let browsers be used…') {
+        const ok = await this.app.choose({ title: 'Let agents use browsers?',
+          text: "Agents could then ask to click and type in Chrome, Edge and other browsers, where you are signed in to mail, shops and banks. Each browser still needs your OK in the pop-up, with that warning. Work's own browser panel is the safer way for web pages.",
+          buttons: ['Let them', 'Cancel'] });
+        if (ok === 0) await window.cw.computer.setSettings({ browserUse: true });
+      } else if (action === 'Never share an app…') {
+        const running = await window.cw.computer.runningApps().catch(() => []);
+        const open = running.filter((a) => !a.neverShared);
+        const pick = await this.app.choose({ title: 'Never share an app',
+          text: 'Agents will never see or use it, whatever they ask. Pick an open app, or type its program file.',
+          buttons: [...open.slice(0, 12).map((a) => a.app), 'Type a name…', 'Back'] });
+        let name = open[pick]?.program;
+        if (pick === Math.min(open.length, 12)) name = await this.app.prompt('Program file, e.g. Weixin.exe');
+        if (name) {
+          const next = await window.cw.computer.setSettings({ neverShare: [...settings.neverShare, name] });
+          this.app.toast(next.neverShare.length > settings.neverShare.length ? 'Never shared: ' + next.neverShare.at(-1) : "That isn't a program file name, or it's on the list already");
+        }
+      } else if (action === 'Share again…') {
+        const pick = await this.app.choose({ title: 'Share again', text: 'Take an app off your never-shared list. Agents can then ask for it again.',
+          buttons: [...settings.neverShare, 'Back'] });
+        if (pick !== null && pick < settings.neverShare.length) {
+          await window.cw.computer.setSettings({ neverShare: settings.neverShare.filter((_, i) => i !== pick) });
+        }
+      }
+    }
+  }
+
+  // What agents did with computer use since Work started, newest first.
+  async computerActivity() {
+    for (;;) {
+      const entries = (await window.cw.computer.log()).reverse();
+      const time = (at) => new Date(at).toLocaleTimeString([], { hour12: false });
+      const who = (e) => (e.agent[0].toUpperCase() + e.agent.slice(1)) + ` · terminal ${e.terminal}` + (e.folder ? ` in ${e.folder}` : '');
+      const text = entries.map((e) => `${time(e.at)}  ${who(e)}\n          ${e.text}`).join('\n');
+      const buttons = [...(entries.length ? ['Copy', 'Clear'] : []), 'Back'];
+      const action = buttons[await this.app.choose({ title: 'Computer use: activity',
+        text: 'What agents did since Work started, newest first. Typed text is never kept, only its length.',
+        detail: text || 'Nothing yet.', buttons })];
+      if (action === 'Copy') { await navigator.clipboard.writeText(text); this.app.toast('Activity copied'); }
+      else if (action === 'Clear') await window.cw.computer.clearLog();
+      else return;
+    }
+  }
+
+  // Developer tools in Work's own window (main process), for Work's pages and pages moved from
+  // MiniBrowser.
+  canDevTools(t) { return !!t?.id && !t.mirror && t.host.isConnected; }
+  devTools(t = this.active) {
+    if (this.canDevTools(t)) window.cw.browser.devTools(t.id);
+  }
+
+  // While this PC controls another, the tabs are the host's (remote/browser-mirror.js): what she
+  // does goes there.
+  get mirroring() { return !!this.mirror?.on; }
+
+  command(tab, action, value) {
+    if (!tab?.id) return;
+    if (tab.mirror) return this.mirroring && action !== 'close' ? this.mirror.command(tab, action) : undefined;
+    if (tab.native && this.app.remote.mode !== 'remote') return this.nativeCommand(action, { id: tab.id, value });
+    return window.cw.browser.view(action, tab.id, value).catch(error => this.app.toast(error.message));
+  }
+
+  makeTab(url) {
+    const blank = h('div.newtab');
+    const host = h('div.wv-host', null, blank);
+    const t = { host, blank, title: 'New tab', favicon: null, url, loading: false };
+    blank.style.display = url === 'about:blank' ? '' : 'none';
+    this.stack.append(host);
+    this.tabs.push(t);
+    if (url === 'about:blank') { this.renderBlank(t); this.refreshServers(); }
+    this.trackPages();
+    return t;
+  }
+
+  newTab(url = 'about:blank', focusAddress = true) {
+    if (this.mirroring) {
+      this.mirror.newTab(url);
+      if (focusAddress && url === 'about:blank') setTimeout(() => this.addr.isConnected && this.addr.focus(), 50);
+      return null;
+    }
+    const t = this.makeTab(url);
+    t.created = window.cw.browser.view('create').then(id => {
+      t.id = id;
+      if (!this.tabs.includes(t)) return this.command(t, 'close');
+      this.command(t, 'navigate', t.url);
+      if (this.active === t) window.cw.browser.setActive(id);
+      this.placeNative();
+    }).catch(error => { this.closeTab(t, false); this.app.toast(error.message); });
+    this.activate(t);
+    if (focusAddress && url === 'about:blank') setTimeout(() => { if (this.active === t && this.addr.isConnected) this.addr.focus(); }, 50);
+    return t;
+  }
+
+  navigate(input) {
+    const url = normalizeUrl(input);
+    if (!url) {
+      this.app.toast('Enter a website address.');
+      return false;
+    }
+    if (this.mirroring && !this.active?.mirror) return void this.mirror.newTab(url);
+    if (!this.active) this.newTab();
+    this.active.url = url;
+    const t = this.active;
+    if (t.mirror) this.mirror.navigate(t, url);
+    else this.command(t, 'navigate', url);
+    const wasBlank = this.isBlank(t);
+    t.blank.style.display = url === 'about:blank' ? '' : 'none';
+    if (url === 'about:blank' && !wasBlank) this.refreshServers();
+    this.syncNav();
+  }
+
+  activate(t) {
+    if (t?.mirror) return this.mirroring && this.mirror.activate(t);
+    this.active = t;
+    window.cw.browser.setActive(t.id ?? null);
+    this.tabs.forEach((x) => x.host.classList.toggle('hidden', x !== t));
+    this.placeNative();
+    if (this.isBlank(t)) this.refreshServers();
+    this.renderTabs();
+    this.syncNav();
+  }
+
+  closeTab(t, restore = true) {
+    if (t?.mirror) return this.mirroring && this.mirror.close(t);
+    // A MiniBrowser tab closes in both browsers; "Release MiniBrowser" gives it back instead.
+    if (this.nativeTabs.has(t.id)) {
+      t.agentClosing = !restore;
+      return this.nativeCommand('close', { id: t.id });
+    }
+    const i = this.tabs.indexOf(t);
+    if (i < 0) return;
+    this.tabs.splice(i, 1);
+    if (!t.native) this.command(t, 'close');
+    t.host.remove();
+    if (this.active === t) {
+      const next = this.tabs[i] || this.tabs[i - 1];
+      if (next) this.activate(next);
+      else if (restore) this.newTab();
+      else { this.active = null; window.cw.browser.setActive(null); this.renderTabs(); this.syncNav(); }
+    }
+    else this.renderTabs();
+  }
+
+  syncNav() {
+    const t = this.active;
+    if (document.activeElement !== this.addr) this.addr.value = t && t.url !== 'about:blank' ? t.url.replace(/^https?:\/\/(www\.)?/, (m) => (m.includes('www.') ? 'www.' : '')).replace(/\/$/, '') : '';
+    this.backBtn.disabled = !t?.canBack;
+    this.fwdBtn.disabled = !t?.canForward;
+    const canStop = t?.loading;
+    this.reloadBtn.replaceChildren(icon(canStop ? 'x' : 'reload', 18));
+    this.reloadBtn.title = canStop ? 'Stop' : 'Reload';
+    this.reloadBtn.setAttribute('aria-label', this.reloadBtn.title);
+    this.loadingBar.hidden = !canStop;
+  }
+
+  moveTab(tab, target, after) {
+    const from = this.tabs.indexOf(tab), to = this.tabs.indexOf(target);
+    if (from < 0 || to < 0 || from === to) return;
+    if (tab.mirror) return this.mirror.move(tab, target, after);
+    this.tabs.splice(from, 1);
+    this.tabs.splice(to - (from < to ? 1 : 0) + (after ? 1 : 0), 0, tab);
+    this.renderTabs();
+  }
+
+  renderTabs() {
+    this.tabStrip.replaceChildren(...this.tabs.map((t) => {
+      const fav = t.loading ? h('span.fav.spin', null, icon('loader', 14)) : t.favicon ? h('img.fav', { src: t.favicon, draggable: 'false', onerror: (e) => e.target.replaceWith(icon('globe', 14)) }) : h('span.fav', null, icon('globe', 14));
+      const el = h('div.ptab' + (t === this.active ? '.active' : ''), { title: t.title, role: 'tab', tabindex: '0', draggable: 'true', 'data-tab-id': t.id, 'aria-selected': String(t === this.active) }, fav, h('span.ptab-label', { text: t.title || t.url }));
+      const after = e => { const r = el.getBoundingClientRect(); return e.clientX >= r.left + r.width / 2; };
+      const clear = () => { for (const tab of this.tabStrip.children) tab.classList.remove('drop-before', 'drop-after'); };
+      el.addEventListener('dragstart', e => {
+        e.stopPropagation(); // This moves a tab, not the surrounding Dockview panel.
+        this.draggedTab = t;
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('application/x-work-browser-tab', 'tab');
+      });
+      el.addEventListener('dragover', e => {
+        if (!this.draggedTab) return;
+        e.preventDefault();
+        e.stopPropagation();
+        clear();
+        if (this.draggedTab !== t) el.classList.add(after(e) ? 'drop-after' : 'drop-before');
+      });
+      el.addEventListener('dragleave', e => {
+        if (!el.contains(e.relatedTarget)) el.classList.remove('drop-before', 'drop-after');
+      });
+      el.addEventListener('drop', e => {
+        if (!this.draggedTab) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const tab = this.draggedTab;
+        this.draggedTab = null;
+        clear();
+        this.moveTab(tab, t, after(e));
+      });
+      el.addEventListener('dragend', () => { this.draggedTab = null; clear(); });
+      el.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target === el) { e.preventDefault(); this.activate(t); } });
+      el.append(iconButton('x', 'Close tab', () => this.closeTab(t), { size: 15, cls: 'ptab-close' }));
+      el.addEventListener('click', () => this.activate(t));
+      middleClose(el, () => this.closeTab(t));
+      return el;
+    }));
+  }
+
+  ensureOne(url, focusAddress) { if (!this.tabs.length) this.newTab(url, focusAddress); }
+}

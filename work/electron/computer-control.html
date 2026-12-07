@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>Work: an agent is using an app</title>
+<style>
+  html, body { margin: 0; }
+  body { background: var(--bg); color: var(--fg); font: 13.5px/1.4 "Segoe UI", sans-serif; overflow: hidden; user-select: none; }
+  main { box-sizing: border-box; border: 1px solid var(--line); border-left: 3px solid var(--danger); padding: 9px 12px 10px; }
+  .row { display: flex; align-items: center; gap: 10px; }
+  .row + .row { margin-top: 8px; }
+  .what { flex: 1; min-width: 0; }
+  .what p { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .where { color: var(--muted); font-size: 12px; }
+  .hint { color: var(--muted); font-size: 12px; margin: 8px 0 0; }
+  button { color: var(--fg); background: var(--surface); font: inherit; border: 1px solid var(--line); border-radius: 9px; padding: 3px 12px; cursor: pointer; }
+  button:hover { background: var(--hover); }
+</style>
+</head>
+<body>
+<main>
+  <div id="rows"></div>
+  <p class="hint" id="hint" hidden>Moving the mouse or pressing a key also stops it.</p>
+</main>
+<script>
+  computerControl.onShow(({ rows, colors }) => {
+    for (const [key, value] of Object.entries(colors)) document.documentElement.style.setProperty(key, value);
+    document.getElementById('rows').replaceChildren(...rows.map(row => {
+      const line = document.createElement('div');
+      line.className = 'row';
+      const what = document.createElement('div');
+      what.className = 'what';
+      const title = document.createElement('p');
+      const agent = document.createElement('strong');
+      agent.textContent = row.agent.charAt(0).toUpperCase() + row.agent.slice(1);
+      title.append(agent, row.pointer ? ' is using the mouse and keyboard' : ' is working', ...(row.app ? [' in ', Object.assign(document.createElement('strong'), { textContent: row.app })] : []));
+      const where = document.createElement('p');
+      where.className = 'where';
+      where.textContent = row.folder ? `From a Work terminal in ${row.folder}` : 'From a Work terminal';
+      what.append(title, where);
+      const stop = document.createElement('button');
+      stop.textContent = 'Stop';
+      stop.onclick = () => computerControl.stop(row.key);
+      line.append(what, stop);
+      return line;
+    }));
+    document.getElementById('hint').hidden = !rows.some(row => row.pointer);
+    computerControl.size(document.querySelector('main').getBoundingClientRect().height);
+  });
+</script>
+</body>
+</html>

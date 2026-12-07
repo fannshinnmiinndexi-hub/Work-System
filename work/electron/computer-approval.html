@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>Work: let an agent see an app?</title>
+<style>
+  html, body { margin: 0; }
+  body { background: var(--bg); color: var(--fg); font: 14px/1.45 "Segoe UI", sans-serif; overflow: hidden; }
+  main { box-sizing: border-box; border: 1px solid var(--line); padding: 12px 14px 14px; }
+  h1 { font-size: 14px; font-weight: 600; margin: 0; }
+  .where { color: var(--muted); margin: 0 0 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  ul { list-style: none; margin: 0 0 10px; padding: 0; }
+  li { margin: 0 0 6px; }
+  .program { color: var(--muted); }
+  .warning { display: block; color: var(--danger); font-size: 12.5px; }
+  .reason { margin: 0 0 12px; padding: 4px 0 4px 9px; border-left: 2px solid var(--line); overflow-wrap: anywhere; }
+  .reason span { color: var(--muted); }
+  .scope { color: var(--muted); font-size: 12.5px; margin: 0 0 12px; }
+  .buttons { display: flex; gap: 8px; justify-content: flex-end; }
+  button { color: var(--fg); background: var(--surface); font: inherit; border: 1px solid var(--line); border-radius: 9px; padding: 4px 12px; cursor: pointer; }
+  button:hover:enabled { background: var(--hover); }
+  button:disabled { opacity: .5; cursor: default; }
+  button:focus-visible { outline: var(--focus-ring); }
+  #allow { background: var(--primary); color: var(--primary-ink); border-color: var(--primary); }
+  #allow:hover:enabled { background: var(--primary-hover); }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="title"></h1>
+  <p class="where" id="where"></p>
+  <ul id="apps"></ul>
+  <p class="reason"><span>Its reason: </span><q id="reason"></q></p>
+  <p class="scope" id="scope"></p>
+  <div class="buttons"><button id="deny">Deny</button><button id="allow">Allow</button></div>
+</main>
+<script>
+  let current = null;
+  const allow = document.getElementById('allow'), deny = document.getElementById('deny');
+  computerApproval.onShow(({ id, agent, folder, apps, reason, level, colors }) => {
+    for (const [key, value] of Object.entries(colors)) document.documentElement.style.setProperty(key, value);
+    current = id;
+    const use = level === 'use';
+    document.getElementById('title').textContent = `Let ${agent} ${use ? 'use' : 'see'} ${apps.length === 1 ? 'this app' : 'these apps'}?`;
+    document.getElementById('scope').textContent = use
+      ? 'To look, click, type and press its controls, for as long as this terminal stays open. Moving your mouse or pressing a key stops it.'
+      : 'Only to look, for as long as this terminal stays open. Other apps stay covered.';
+    document.getElementById('where').textContent = folder ? `From a Work terminal in ${folder}` : 'From a Work terminal';
+    document.getElementById('apps').replaceChildren(...apps.map(item => {
+      const li = document.createElement('li');
+      const name = document.createElement('strong');
+      name.textContent = item.app;
+      const program = document.createElement('span');
+      program.className = 'program';
+      program.textContent = ' · ' + item.program;
+      li.append(name, program);
+      if (item.warning) {
+        const warning = document.createElement('span');
+        warning.className = 'warning';
+        warning.textContent = item.warning;
+        li.append(warning);
+      }
+      return li;
+    }));
+    document.getElementById('reason').textContent = reason;
+    // A pop-up appearing under the pointer mustn't take a click meant for something else.
+    allow.disabled = deny.disabled = true;
+    setTimeout(() => { if (current === id) allow.disabled = deny.disabled = false; }, 700);
+    computerApproval.size(id, document.querySelector('main').getBoundingClientRect().height);
+  });
+  allow.onclick = () => computerApproval.answer(current, true);
+  deny.onclick = () => computerApproval.answer(current, false);
+  document.addEventListener('keydown', event => { if (event.key === 'Escape' && !deny.disabled) computerApproval.answer(current, false); });
+</script>
+</body>
+</html>

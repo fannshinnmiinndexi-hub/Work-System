@@ -1,0 +1,171 @@
+/* Work Remote (remote.js): launch screen, history board, accounts, and the shared or controlled window. */
+.rm-overlay { position: fixed; inset: 0; z-index: 1450; display: grid; place-items: start center; padding: 9vh 20px 20px; overflow: auto; background: color-mix(in srgb, var(--bg) 55%, transparent); backdrop-filter: blur(3px); }
+.rm-card { width: min(520px, 100%); background: var(--surface); color: var(--fg); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 24px 60px #00000024, 0 2px 8px #00000010; padding: 18px 20px 16px; }
+body.dark .rm-card { box-shadow: 0 24px 60px #00000080; }
+
+.rm-head { display: flex; align-items: center; gap: 10px; margin: -4px -6px 10px -4px; }
+.rm-mark { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 9px; background: var(--accent-soft); color: var(--accent); flex: none; }
+.rm-title { flex: 1; font-size: 16px; font-weight: 600; }
+.icon-btn.rm-back { width: 32px; height: 32px; }
+/* The screen can't be dismissed; Minimize, Maximize and Close stay above it. */
+body.rm-open .tb-win { position: relative; z-index: 1451; }
+.rm-lead { margin: 0 0 14px; color: var(--muted); font-size: 13.5px; }
+
+.rm-folder { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 8px 12px; border-radius: 10px; background: var(--pill); color: var(--muted); font-size: 13px; }
+.rm-folder .ico { color: var(--icon); }
+.rm-folder-name { color: var(--fg); font-weight: 500; flex: none; }
+.rm-folder-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; font-family: var(--mono); font-size: 12px; color: var(--faint); }
+
+.rm-choices { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
+.rm-choice { display: flex; align-items: center; gap: 14px; width: 100%; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); text-align: left; cursor: pointer; color: var(--faint); transition: border-color var(--ease), background var(--ease); }
+.rm-choice:hover { background: var(--hover); border-color: var(--scroll-thumb); color: var(--fg); }
+.rm-choice-ico { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 10px; background: var(--pill); color: var(--fg); flex: none; }
+.rm-choice-text { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.rm-choice-title { font-size: 14.5px; font-weight: 600; color: var(--fg); }
+.rm-choice-sub { font-size: 12.5px; color: var(--muted); }
+
+.rm-section { margin-top: 18px; }
+.rm-label { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; font-size: 12px; color: var(--muted); }
+.rm-board, .rm-accounts { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.rm-entry { display: flex; align-items: center; gap: 12px; padding: 9px 8px 9px 12px; cursor: pointer; }
+.rm-entry + .rm-entry, .rm-account + .rm-account { border-top: 1px solid var(--line); }
+.rm-entry:hover { background: var(--hover); }
+.rm-entry:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+.rm-entry.busy { pointer-events: none; opacity: .75; }
+.rm-entry-ico { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 8px; background: var(--pill); color: var(--icon); flex: none; }
+.rm-entry-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.rm-entry-title { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rm-entry-sub { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rm-entry-status { display: grid; place-items: center; color: var(--muted); }
+.icon-btn.rm-entry-x { width: 28px; height: 28px; opacity: 0; }
+.rm-entry:hover .rm-entry-x, .rm-entry-x:focus-visible { opacity: 1; }
+
+.rm-foot { display: flex; justify-content: flex-end; margin-top: 14px; }
+.rm-link { display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; color: var(--muted); font-size: 13px; padding: 4px 8px; border-radius: 7px; cursor: pointer; }
+.rm-link:hover { color: var(--fg); background: var(--hover); }
+.rm-link.danger:hover { color: var(--danger); }
+
+.rm-form { display: flex; flex-direction: column; gap: 12px; }
+.rm-field { display: flex; flex-direction: column; gap: 5px; }
+.rm-field-label { font-size: 12.5px; color: var(--muted); }
+.rm-hint { font-size: 12px; color: var(--faint); }
+.rm-input { width: 100%; height: 36px; border: 1px solid var(--line); border-radius: 9px; padding: 0 11px; font: inherit; background: var(--bg); color: var(--fg); outline: 0; }
+.rm-input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.rm-code-input { font-family: var(--mono); font-size: 15px; }
+.rm-note { margin: 0; font-size: 12.5px; color: var(--muted); }
+.rm-error { color: var(--danger); font-size: 13px; }
+.rm-error:empty { display: none; }
+.rm-section .rm-error { margin-bottom: 8px; }
+.rm-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.rm-actions .btn:disabled { opacity: .6; cursor: default; }
+
+.rm-code-box { margin-top: 14px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; }
+.rm-code-row { display: flex; align-items: center; gap: 8px; }
+.rm-code { font: 600 20px/1.3 var(--mono); user-select: all; min-width: 0; overflow-wrap: anywhere; }
+.rm-code-sub { margin-top: 6px; font-size: 12.5px; color: var(--muted); }
+.rm-wait { display: flex; align-items: flex-start; gap: 10px; margin: 14px 0 6px; font-size: 13px; color: var(--muted); }
+.rm-wait .rm-dot { margin-top: 6px; }
+
+/* The Work network block in Connection settings. */
+.rm-network { margin: 0 0 14px; }
+.rm-network .rm-note { margin-bottom: 4px; }
+.rm-network .rm-code { font-size: 14px; font-weight: 500; }
+.rm-network-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.rm-network-row .rm-input { flex: 1; min-width: 0; font-size: 13px; }
+.rm-network-code-label { margin: 12px 0 4px; }
+.rm-network-status { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; color: var(--muted); }
+.rm-network-status .rm-dot { margin-top: 5px; }
+.rm-network-status[data-tone="wait"] .rm-dot { background: var(--faint); }
+.rm-network-status[data-tone="bad"] .rm-dot { background: var(--danger); }
+.rm-network-status[data-tone="bad"] { color: var(--danger); }
+.rm-network .rm-error { margin-top: 8px; }
+
+.rm-dot { width: 8px; height: 8px; border-radius: 50%; background: #2fa84f; flex: none; }
+.rm-dot.pulse { animation: rm-pulse 1.6s ease-in-out infinite; }
+@keyframes rm-pulse { 50% { box-shadow: 0 0 0 5px #2fa84f33; } }
+@media (prefers-reduced-motion: reduce) { .rm-dot.pulse { animation: none; } }
+
+.rm-preview { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 10px; border: 1px dashed var(--scroll-thumb); border-radius: 9px; font-size: 12px; color: var(--faint); }
+.rm-preview-link { border: 0; background: none; padding: 0; font: inherit; font-size: 12px; color: var(--link); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.rm-select { font: inherit; font-size: 12.5px; padding: 3px 6px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: var(--fg); }
+
+.rm-account { padding: 10px 12px; }
+.rm-account-main { display: flex; align-items: center; gap: 12px; }
+.rm-account .rm-entry-sub { font-family: var(--mono); font-size: 11.5px; }
+.rm-share-state { font-size: 12px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rm-account-actions { display: flex; gap: 4px; margin: 6px 0 0 36px; }
+.rm-switch { position: relative; width: 34px; height: 20px; border-radius: 999px; border: 0; background: var(--scroll-thumb); cursor: pointer; flex: none; transition: background var(--ease); }
+.rm-switch::after { content: ''; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: #fff; transition: transform var(--ease); }
+.rm-switch.on { background: #2fa84f; }
+.rm-switch.on::after { transform: translateX(14px); }
+.rm-pw { margin: 8px 0 2px 36px; }
+.rm-pw-row { display: flex; gap: 6px; }
+.rm-pw-row .rm-input { height: 32px; }
+.rm-pw-row .btn { padding: 5px 12px; }
+.rm-pw .rm-error { margin-top: 6px; }
+.rm-empty { padding: 20px; text-align: center; color: var(--faint); border: 1px dashed var(--line); border-radius: 12px; }
+
+/* Title bar status: shared, controlled from another PC, or controlling one. */
+.rm-pill { display: inline-flex; align-items: center; gap: 7px; height: var(--toggle-h); padding: 0 11px; border: 0; border-radius: 999px; background: var(--pill); color: var(--fg); font-size: 12.5px; cursor: pointer; white-space: nowrap; }
+.rm-pill[hidden] { display: none; }
+.rm-pill:hover { background: var(--sel); }
+.rm-pill.controlled .rm-dot { background: var(--accent); }
+.rm-pill.remote { background: var(--accent-soft); }
+.rm-pill.remote .rm-dot { background: var(--accent); }
+.rm-link-kind { margin-left: -2px; padding: 1px 7px; border-radius: 999px; background: var(--bg); color: var(--muted); font-size: 11.5px; }
+
+/* Connection settings */
+.rm-foot { gap: 4px; }
+.rm-option { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
+.rm-option:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.rm-option input { margin: 3px 0 0; accent-color: var(--accent); }
+.rm-option-text { display: flex; flex-direction: column; gap: 2px; }
+.rm-option-title { font-size: 13.5px; font-weight: 600; color: var(--fg); }
+.rm-option-sub { font-size: 12.5px; color: var(--muted); }
+
+/* Controlled: the host's clicks reach nothing but the window buttons. */
+.rm-shield { position: fixed; inset: 0; z-index: 1400; cursor: not-allowed; }
+body.rm-controlled .tb-win { position: relative; z-index: 1401; }
+body.rm-controlled #dock { filter: saturate(.85); }
+.rm-notice { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 1402; display: flex; align-items: center; gap: 10px; max-width: min(720px, calc(100vw - 40px)); padding: 10px 16px; border-radius: 12px; background: var(--notice-bg); color: var(--notice-fg); font-size: 13px; box-shadow: 0 8px 24px #00000030; }
+.rm-notice .rm-preview-link { color: inherit; opacity: .75; white-space: nowrap; }
+/* The chat between the two PCs (talk.js): a round button at the bottom right, opening into a small
+   window. Above the host's lock (1400-1402), below Work Remote's own screens (1450). */
+.rt-bubble { position: fixed; right: 16px; bottom: 16px; z-index: 1403; width: 44px; height: 44px; border-radius: 50%; border: 1px solid var(--line); background: var(--surface); color: var(--icon); box-shadow: var(--shadow-menu); display: grid; place-items: center; cursor: pointer; padding: 0; }
+.rt-bubble:hover { background: var(--hover); }
+.rt-box { position: fixed; right: 16px; bottom: 16px; z-index: 1403; width: min(320px, calc(100vw - 32px)); height: min(400px, calc(100vh - 80px)); display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); color: var(--fg); box-shadow: var(--shadow-menu); overflow: hidden; cursor: auto; }
+.rt-box[hidden], .rt-bubble[hidden] { display: none; }
+/* Clear of the host's notice (bottom centre) and of the downloads tray on the PC in control. */
+body.rm-controlled :is(.rt-bubble, .rt-box) { bottom: 72px; }
+body.rt-on .rm-downloads { bottom: 72px; }
+.rt-head { display: flex; align-items: center; gap: 8px; flex: none; height: 40px; padding: 0 6px 0 12px; border-bottom: 1px solid var(--line); color: var(--muted); cursor: grab; user-select: none; }
+.rt-head:active, .rt-dragging { cursor: grabbing; }
+.rt-dragging { user-select: none; }
+.rt-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; color: var(--fg); }
+.rt-list { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; font-size: 13.5px; }
+.rt-line { display: flex; flex-direction: column; align-items: flex-start; }
+.rt-line.mine { align-items: flex-end; }
+.rt-who { font-size: 11.5px; color: var(--faint); margin: 8px 2px 3px; }
+.rt-line:first-child .rt-who { margin-top: 0; }
+.rt-who b { font-weight: 600; color: var(--muted); }
+.rt-text { max-width: 85%; padding: 7px 11px; border-radius: 12px; background: var(--hover); white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; user-select: text; }
+.rt-line.mine .rt-text { background: var(--on-bg); color: var(--on-fg); }
+.rt-foot { display: flex; align-items: flex-end; gap: 6px; flex: none; padding: 8px 8px 8px 12px; border-top: 1px solid var(--line); }
+.rt-input { flex: 1; min-width: 0; resize: none; border: 0; outline: 0; background: transparent; color: var(--fg); font: inherit; font-size: 13.5px; line-height: 1.45; padding: 6px 0; max-height: 96px; }
+.rt-input::placeholder { color: var(--placeholder); }
+.rt-send { color: var(--muted); }
+/* Downloads from the host, on the PC in control. */
+.rm-downloads { position: fixed; right: 16px; bottom: 16px; z-index: 900; display: flex; flex-direction: column; gap: 8px; width: min(360px, calc(100vw - 32px)); }
+.rm-download { display: flex; align-items: center; gap: 10px; padding: 10px 10px 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); color: var(--fg); box-shadow: var(--shadow-menu); font-size: 13px; }
+.rm-download-ico { display: flex; color: var(--muted); }
+.rm-download[data-state="done"] .rm-download-ico { color: var(--accent); }
+.rm-download-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.rm-download-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rm-download-sub { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rm-download[data-state="failed"] .rm-download-sub { color: var(--danger); white-space: normal; }
+.rm-download-bar { height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; }
+.rm-download-bar > span { display: block; height: 100%; background: var(--accent); transition: width .2s; }
+.rm-download .rm-link { white-space: nowrap; }
+
+/* Controlling another PC: a thin accent line under the title bar marks the window as remote. */
+body.rm-remote #titlebar { box-shadow: inset 0 -2px 0 var(--accent); }

@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline' data: blob: file: work-remote-file:; img-src * data: blob: file: work-remote-file:; form-action 'none'; worker-src 'self' blob:; font-src 'self' data: file:;" />
+    <title>Work</title>
+    <!-- The saved theme and its background colour come in the page address, so a dark Work stays dark from the first frame until the app takes over. -->
+    <script>{ const q = new URLSearchParams(location.search); const bg = /^#[0-9a-f]{6}$/i.test(q.get('bg') || '') ? q.get('bg') : null; if (q.get('theme') === 'dark') { document.documentElement.classList.add('boot-dark', 'dark'); document.documentElement.style.background = bg || '#1e1e1e'; } else if (bg) document.documentElement.style.background = bg; }</script>
+  </head>
+  <body>
+    <!-- With the dark class on the body from the start, every dark rule applies while loading, the top bar too. -->
+    <script>if (document.documentElement.classList.contains('boot-dark')) document.body.classList.add('dark');</script>
+    <div id="titlebar"></div>
+    <div id="dock"></div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

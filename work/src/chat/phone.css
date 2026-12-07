@@ -1,0 +1,202 @@
+/* Chat on the phone (Work Chat Android, src/phone.js startPhone: body.phone). Work Chat's own interface at a
+   phone's size: the title bar holds the sidebar button and the conversation's title; the sidebar is a
+   drawer over the conversation; dialogs and Claude Code's screen take the whole screen. Touch has no
+   hover, so what shows on hover shows always, and rows are a finger high. */
+body.phone { --titlebar-h: 48px; --c-size: 16px; overscroll-behavior: none; }
+body.phone #titlebar { -webkit-app-region: none; padding: 0 4px; }
+body.phone .tb-switch, body.phone .tb-toggles, body.phone .tb-win { display: none !important; }
+body.phone .tb-left { flex: none; }
+body.phone .tb-drag { flex: 1; min-width: 0; }
+body.phone .icon-btn.chat-side-btn { width: 42px; height: 42px; }
+body.phone .tb-chat-title { margin-left: 2px; height: 36px; font-size: 16px; }
+body.phone .chat-col { width: calc(100% - 28px); }
+body.phone .chat-composer { margin: 0 -6px; }
+
+/* Taps feel like an app's, not a web page's (her report, 2026-12-07: "a blue shadow, which looks like
+   a webpage"): no browser tap flash, no long-press callout or text selection on controls; what's
+   pressed darkens a little while the finger is on it, and lets go at once. */
+html.phone, html.phone * { -webkit-tap-highlight-color: transparent; }
+body.phone button, body.phone [role="button"], body.phone .chat-row, body.phone .chat-side-row, body.phone .chat-folder,
+body.phone .chat-menu-row, body.phone .tree-row, body.phone .chat-set-tab, body.phone .phone-keys button {
+  -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; touch-action: manipulation;
+}
+body.phone .icon-btn:active:not(:disabled), body.phone .btn:active:not(:disabled), body.phone .chat-row:active, body.phone .chat-side-row:active,
+body.phone .chat-folder:active, body.phone #chat .chat-menu-row:active:not(:disabled), body.phone .tree-row:active, body.phone .chat-set-tab:active,
+body.phone .phone-keys button:active, body.phone .chat-chip:active { background: var(--c-hover, var(--hover)); transition: none; }
+body.phone .icon-btn:active:not(:disabled), body.phone .btn:active:not(:disabled), body.phone .phone-keys button:active { transform: scale(.94); }
+body.phone .icon-btn, body.phone .btn, body.phone .phone-keys button { transition: transform .12s ease-out, background-color .12s; }
+body.phone :focus { outline: none; }
+body.phone :focus-visible { outline: none; }
+/* The terminal's own scrolling by finger (terminal.js touchScroll): the page never pans under it. */
+body.phone .term-stack .xterm { touch-action: none; }
+
+/* The sidebar: a drawer, with the conversation dimmed behind it (a tap there closes it: chat.js phoneStart). */
+body.phone .chat-side { position: absolute; top: 0; bottom: 0; left: 0; z-index: 30; width: min(84vw, 340px); font-size: 16px; box-shadow: 0 0 28px #00000040; }
+body.phone #chat::before { content: ''; position: absolute; inset: 0; z-index: 29; background: #00000052; }
+body.phone #chat.side-hidden::before { display: none; }
+body.phone .chat-side-row { height: 44px; }
+body.phone .chat-row { height: 44px; }
+body.phone .chat-folder { height: 40px; font-size: 14px; }
+body.phone #chat .icon-btn.chat-row-more, body.phone #chat .chat-folder .chat-row-more, body.phone .chat-side-more { opacity: .75; width: 32px; height: 32px; }
+body.phone .chat-side-foot { height: 60px; }
+
+/* Voice typing is the phone keyboard's own. */
+body.phone .chat-btn[title^="Dictate"] { display: none; }
+
+/* Dialogs (Settings, Plugins, the keys): the whole screen, sections in a row above. */
+body.phone .prompt-overlay { top: 0; padding: 0; }
+body.phone .prompt-box { max-width: 100vw; }
+body.phone .prompt-box.chat-set { left: 0 !important; top: 0 !important; width: 100vw; height: 100%; border-radius: 0; flex-direction: column; } /* placeDialog's place, overruled */
+body.phone .chat-set-side { width: auto; padding: 10px 8px 6px; border-right: 0; border-bottom: 1px solid var(--c-side-line); }
+body.phone .chat-set-heading { padding: 4px 48px 8px 10px; }
+body.phone .chat-set-nav { flex-direction: row; overflow-x: auto; scrollbar-width: none; }
+body.phone .chat-set-tab { flex: none; height: 38px; }
+body.phone .chat-set-pane { padding: 16px; }
+body.phone .chat-set-close { width: 40px; height: 40px; top: 8px; right: 8px; }
+
+/* Claude Code's screen: the whole screen; it keeps the PC's width, so it scrolls sideways. */
+body.phone .chat-term-pop { top: 0; padding: 0; }
+body.phone .chat-term-box { width: 100vw; height: 100%; border-radius: 0; }
+body.phone .chat-term-close { width: 40px; height: 40px; }
+body.phone .chat-term-note { display: none; }
+body.phone .chat-term-body { margin: 6px 0 0 6px; overflow: auto; }
+body.phone .chat-term-body > .term-host { position: absolute; top: 0; left: 0; right: auto; bottom: auto; }
+
+/* Pop-ups above the status line: within the screen. A side menu (Effort, More models, Plugins,
+   Transcript view) opens under its row, indented, as part of its menu (chat.js phoneFlyouts): there's
+   no room beside it. The menu scrolls if it grows too tall. */
+body.phone .chat-pop { max-width: calc(100vw - 16px); max-height: 76vh; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+body.phone .chat-flyout { position: static; width: auto; max-height: none; margin: 2px 0 6px 12px; padding: 0 0 0 4px; border: 0; border-left: 2px solid var(--c-menu-hover); border-radius: 0; background: transparent; box-shadow: none; }
+body.phone .chat-flyout.chat-skills-fly { max-height: 40vh; overflow-y: auto; }
+body.phone .chat-flyout-note { padding-left: 8px; }
+body.phone #chat .chat-menu-row { min-height: 40px; }
+body.phone .chat-menu-sub .ico-chevron-right { transition: transform .12s; }
+body.phone .chat-menu-sub.open .ico-chevron-right { transform: rotate(90deg); }
+
+/* What shows on hover shows always: a reply's Copy and time, a code block's Copy. */
+body.phone .chat-meta { opacity: 1; }
+body.phone #chat .chat-pre > .icon-btn.chat-copy { opacity: .85; }
+
+/* Settings: a row's control goes under its text when both don't fit; a field or list takes the width. */
+body.phone .chat-set-row { flex-wrap: wrap; gap: 10px 16px; }
+body.phone .chat-set-text { flex: 1 1 190px; }
+body.phone .chat-set-row > .chat-set-input, body.phone .chat-set-row > .chat-set-select { flex: 1 1 100%; width: auto; }
+body.phone .chat-set-row > .chat-set-select > select { width: 100%; }
+body.phone .chat-set-colors { flex: 1 1 100%; max-width: none; justify-content: flex-start; gap: 12px; padding: 4px 4px 2px; }
+body.phone .chat-set-swatch, body.phone .chat-set-own { width: 28px; height: 28px; }
+
+/* The page itself never moves (her report, 2026-12-06: "the UIs are drifting"): only the
+   conversation, the sidebar and dialogs scroll. The status line keeps within the screen and
+   scrolls sideways itself when the context meter makes it long. */
+/* html.phone, not html:has(body.phone): the phone's WebView may be as old as Chrome 99, which has no
+   :has() and drops the whole rule with it (src/phone.js marks both). */
+html.phone, body.phone { position: fixed; inset: 0; width: 100%; height: 100%; overflow: hidden; overscroll-behavior: none; }
+body.phone .chat-status { margin: 2px 0 0; padding: 0 6px; gap: 6px; justify-content: flex-start; overflow-x: auto; scrollbar-width: none; }
+body.phone .chat-status::-webkit-scrollbar { display: none; }
+/* The context meter short, so the line fits: "ctx 94%"; its squares and counts are in its pop-up. */
+body.phone .chat-ctx .chat-sq, body.phone .chat-ctx-counts { display: none; }
+body.phone .chat-status > * { flex: none; }
+/* The conversation's mode and profile: one button on the left (chat.js modeTag), its menu lists them. */
+body.phone .chat-status > .chat-phone-more { margin-right: auto; padding: 6px 8px; display: grid; place-items: center; }
+body.phone .chat-pop.chat-phone-menu { width: 260px; padding: 5px; }
+body.phone #chat .chat-phone-info { cursor: default; gap: 10px; }
+body.phone #chat .chat-phone-info:hover { background: transparent; }
+body.phone .chat-phone-info > .ico { color: var(--c-muted); flex: none; }
+
+/* Her messages (chat.js chaptersBtn, chaptersMenu): the rail has no room on a phone. A round button
+   as the jump arrow's, at the conversation's right edge above the box; the list a sheet from the
+   bottom over the dimmed conversation, the one in view marked with the accent. */
+body.phone .chat-chapters-btn {
+  position: absolute; right: 14px; bottom: calc(100% + 10.5px); width: 35px; height: 35px; padding: 0; border-radius: 50%;
+  display: grid; place-items: center; background: var(--c-jump); color: var(--c-muted); border: 1px solid var(--c-jump-line);
+  box-shadow: 0 2px 10.5px #00000029; cursor: pointer;
+}
+body.phone .chat-chapters-btn:active { color: var(--c-fg); }
+body.phone .chat-pop.chat-chapters {
+  position: fixed; z-index: 1000; left: 0; right: 0; bottom: 0; width: auto; max-width: none; max-height: 62vh; padding: 0 0 max(10px, env(safe-area-inset-bottom));
+  display: flex; flex-direction: column; overflow: hidden; border: 0; border-top: 1px solid var(--c-pop-line); border-radius: 16px 16px 0 0;
+  box-shadow: 0 0 0 100vmax #00000059; animation: chat-sheet-up .16s ease-out;
+}
+@keyframes chat-sheet-up { from { transform: translateY(24px); opacity: 0; } to { transform: none; opacity: 1; } }
+body.phone .chat-chapters-head {
+  position: relative; display: flex; align-items: baseline; gap: 8px; padding: 18px 18px 8px; font-size: 15px; font-weight: 600; color: var(--c-fg);
+}
+body.phone .chat-chapters-head::before { /* the sheet's handle */
+  content: ''; position: absolute; top: 7px; left: 50%; width: 36px; height: 4px; margin-left: -18px; border-radius: 2px; background: var(--c-pop-line);
+}
+body.phone .chat-chapters-count { color: var(--c-muted); font-size: 13px; font-weight: 400; }
+body.phone .chat-chapters-list { overflow-y: auto; padding: 0 8px; }
+body.phone .chat-chapter {
+  display: flex; align-items: flex-start; gap: 12px; width: 100%; padding: 10px 10px 10px 12px; border: 0; border-radius: 10px;
+  background: transparent; color: var(--c-fg); font: inherit; font-size: 14.5px; line-height: 1.35; text-align: left; cursor: pointer;
+  box-shadow: inset 3px 0 0 transparent;
+}
+body.phone .chat-chapter:active { background: var(--c-hover); }
+body.phone .chat-chapter.on { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+body.phone .chat-chapter-n { flex: none; min-width: 18px; color: var(--c-faint); font-size: 12.5px; font-variant-numeric: tabular-nums; text-align: right; padding-top: 1px; }
+body.phone .chat-chapter.on .chat-chapter-n { color: var(--accent); }
+body.phone .chat-chapter-text { flex: 1; min-width: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+
+/* Work's panels (src/phone.js): one at a time, over the conversation, from the title bar's buttons. */
+body.phone .tb-phone { display: flex; align-items: center; gap: 2px; flex: none; padding-right: 2px; }
+body.phone .tb-phone .icon-btn { width: 40px; height: 40px; }
+body.phone.chat-on.chat-right #chat { right: 0; }
+body.phone.chat-on.chat-right #dock { left: 0; right: 0; border-left: 0; z-index: 7; background: var(--bg); }
+body.phone .chat-sash { display: none !important; }
+body.phone .phead [title^="Maximize"], body.phone .phead [title^="Restore"], body.phone .phead [title^="Dictate"] { display: none; }
+body.phone .phead { min-height: 42px; }
+body.phone .phead .icon-btn { width: 36px; height: 36px; }
+/* Keys a phone's keyboard lacks, above it while a terminal has it. */
+.phone-keys { position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; display: flex; gap: 6px; padding: 6px 8px; overflow-x: auto; scrollbar-width: none;
+  background: var(--c-bg, var(--bg)); border-top: 1px solid var(--c-line, var(--line)); }
+.phone-keys[hidden] { display: none; }
+.phone-keys button { flex: none; min-width: 44px; height: 34px; padding: 0 10px; border: 1px solid var(--c-line, var(--line)); border-radius: 8px;
+  background: var(--c-hover, var(--hover)); color: var(--c-fg, var(--fg)); font: 14px system-ui, sans-serif; }
+body.phone.phone-keys-on .term-stack { margin-bottom: 46px; }
+/* Uploads under way. */
+.phone-transfers { position: fixed; left: 12px; right: 12px; bottom: 72px; z-index: 2990; display: flex; flex-direction: column; gap: 6px; pointer-events: none; }
+.phone-transfers:empty { display: none; }
+.phone-transfer { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 10px; background: #2b2b2b; color: #f2f2f2; font: 14px system-ui, sans-serif; box-shadow: 0 4px 16px #0000004d; }
+.phone-transfer-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.phone-transfer-pct { font-variant-numeric: tabular-nums; color: #bdbdbd; }
+/* Files: the tree and a file take the whole width in turn (files.js activate; the list button brings the tree). */
+body.phone .files-sidebar { flex: 1; width: auto !important; }
+body.phone .files-sidebar:not([style*="none"]) ~ * { display: none !important; }
+body.phone .tree-row { min-height: 36px; }
+
+/* The phone's WebView (Chrome 99) has no color-mix() (Chrome 111): a declaration with it is dropped,
+   leaving no border or tint. Plain colours there instead, near the PC's. */
+@supports not (color: color-mix(in srgb, red 50%, blue)) {
+  .chat-ask, .chat-prompt { border-color: var(--c-soft-line); }
+  .chat-prompt-pill, .chat-flag.err, .chat-row.picked, .chat-pins.over, .chat-rest.over, .chat-tool-head:hover { background: var(--c-hover); }
+  .chat-row.picked:hover { background: var(--c-soft-line); }
+  .chat-composer.drop, .chat-home-box.drop { box-shadow: 0 0 0 2px var(--c-ring); }
+  .chat-ctx-bar > i.buffer { background: repeating-linear-gradient(135deg, transparent 0 3px, var(--c-soft-line) 3px 5px); }
+}
+
+/* The folder picker (src/phone.js pickFolder, 2.6.44): the PC's folders as a sheet from the bottom,
+   as her messages' list is; a tap goes into one, Open picks the one shown. */
+.phone-pick { position: fixed; inset: 0; z-index: 1200; background: #00000059; display: flex; align-items: flex-end; }
+.phone-pick-box {
+  width: 100%; max-height: 78vh; display: flex; flex-direction: column; background: var(--c-pop, var(--c-bg)); color: var(--c-fg); font-family: var(--c-font);
+  border-top: 1px solid var(--c-pop-line, var(--c-line)); border-radius: 16px 16px 0 0; padding-bottom: max(10px, env(safe-area-inset-bottom));
+  animation: chat-sheet-up .16s ease-out;
+}
+.phone-pick-head { position: relative; display: flex; align-items: center; gap: 8px; padding: 18px 10px 4px 18px; font-size: 15px; font-weight: 600; }
+.phone-pick-head > span { flex: 1; }
+.phone-pick-head::before { content: ''; position: absolute; top: 7px; left: 50%; width: 36px; height: 4px; margin-left: -18px; border-radius: 2px; background: var(--c-pop-line, var(--c-line)); }
+.phone-pick-x { width: 36px; height: 36px; display: grid; place-items: center; border: 0; border-radius: 10px; background: transparent; color: var(--c-muted); }
+.phone-pick-path { padding: 0 18px 8px; color: var(--c-muted); font-size: 13px; overflow-wrap: anywhere; }
+.phone-pick-list { flex: 1; min-height: 120px; overflow-y: auto; padding: 0 8px; border-top: 1px solid var(--c-pop-line, var(--c-line)); }
+.phone-pick-row {
+  display: flex; align-items: center; gap: 12px; width: 100%; min-height: 46px; padding: 8px 12px; border: 0; border-radius: 10px;
+  background: transparent; color: var(--c-fg); font: inherit; font-size: 15px; text-align: left;
+}
+.phone-pick-row:active { background: var(--c-hover); }
+.phone-pick-row > .ico { flex: none; color: var(--c-muted); }
+.phone-pick-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.phone-pick-hint { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--c-faint, var(--c-muted)); font-size: 12px; direction: rtl; }
+.phone-pick-note { padding: 16px 12px; color: var(--c-muted); font-size: 14px; }
+.phone-pick-foot { padding: 10px 14px 0; border-top: 1px solid var(--c-pop-line, var(--c-line)); }
+.phone-pick-open { width: 100%; padding: 12px; border-radius: 12px; border: 0; background: var(--accent); color: #fff; font: inherit; font-weight: 600; }
+.phone-pick-open:disabled { opacity: .45; }

@@ -1,0 +1,121 @@
+<!doctype html>
+<!-- Work Chat Android's start page: reaches the PC, then shows Work Chat from it (the PC serves it, so it is
+     always the PC's own). When the PC has another version of the app, it offers it first. -->
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Work Chat</title><style>
+:root{--bg:#faf9f5;--fg:#1f1e1d;--muted:#6b6a65;--card:#fff;--line:#e5e2da;--accent:#c96442;--ok:#3f9a5b;--bad:#c0453a}
+@media (prefers-color-scheme:dark){:root{--bg:#262624;--fg:#ece9e1;--muted:#a6a39a;--card:#30302e;--line:#3d3d3a}}
+*{-webkit-tap-highlight-color:transparent}button:active,a.btn:active{filter:brightness(.92);transform:scale(.98)}button,a.btn{transition:transform .12s ease-out;-webkit-user-select:none;user-select:none}
+body{font:16px/1.5 system-ui,sans-serif;margin:0;padding:28px 20px;background:var(--bg);color:var(--fg)}
+h1{font-size:24px;font-weight:600;margin:0 0 20px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
+.muted{color:var(--muted);font-size:14px}.ok{color:var(--ok)}.bad{color:var(--bad)}
+button,a.btn{display:block;width:100%;box-sizing:border-box;margin-top:12px;padding:13px;border-radius:12px;border:1px solid var(--line);
+  background:var(--card);color:var(--fg);font:inherit;text-align:center;text-decoration:none}
+.primary{background:var(--accent)!important;color:#fff!important;border-color:var(--accent)!important;font-weight:600}
+</style></head><body>
+<h1>Work Chat</h1>
+<div class="card" id="state">Looking for your PC…</div>
+<div id="more"></div>
+<div class="muted" id="ver"></div>
+<script>
+const W = window.WorkChat, mine = W ? W.version() : '?';
+let opened = location.hash === '#stay'; // back here from Chat (its Back): it stays on this page
+const $ = (id) => document.getElementById(id);
+$('ver').textContent = 'Work Chat ' + mine;
+// No PC yet, or another: the pair code from the PC's Work Chat › Settings › Remote (2.6.44), or its
+// QR code scanned with the camera. An account's name and password come next, in Chat.
+const pairForm = (why) => {
+  const f = document.createElement('div');
+  f.innerHTML = '<input id="code" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="WC-XXXX-XXXX-…" '
+    + 'style="display:block;width:100%;box-sizing:border-box;margin-top:12px;padding:12px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--fg);font:15px ui-monospace,monospace;letter-spacing:.03em">'
+    + '<div class="bad" id="why" style="font-size:14px;min-height:20px;margin-top:6px"></div>';
+  $('more').append(f);
+  f.querySelector('#why').textContent = why || '';
+  const go = button('Pair', () => {
+    const r = W.pair(f.querySelector('#code').value);
+    if (r) { f.querySelector('#why').textContent = r; return; }
+    opened = false;
+    check();
+  }, true);
+  f.querySelector('#code').addEventListener('keydown', (e) => { if (e.key === 'Enter') go.click(); });
+  return f;
+};
+const none = () => {
+  $('state').innerHTML = 'No PC yet.<div class="muted">On the PC: Work Chat › Settings › Remote, turn on Work Chat Android and type its <b>pair code</b> here. Or scan its QR code with the phone’s camera and tap <b>Open in Work Chat</b>.</div>';
+  $('more').innerHTML = '';
+  if (W && W.pair) pairForm();
+};
+const button = (text, fn, primary) => {
+  const b = document.createElement('button'); b.textContent = text; b.onclick = fn;
+  if (primary) b.className = 'primary';
+  $('more').append(b);
+  return b;
+};
+const extras = () => {
+  button('Try again', check);
+  if (W.pair) button('Pair with another code', () => { $('more').innerHTML = ''; pairForm(); });
+  button('Forget this PC', () => { W.forget(); none(); });
+};
+// The app finds the PC (MainActivity.Bridge.reach → Line.reach): on this Wi-Fi, else through the
+// PC's own network (EasyTier), and answers here.
+function check() {
+  if (!W || !W.base()) return none();
+  $('state').textContent = W.far() ? 'Looking for your PC… (away from home this takes up to half a minute)' : 'Looking for your PC…';
+  $('more').innerHTML = '';
+  W.reach();
+}
+window.__reached = (r) => {
+  $('more').innerHTML = '';
+  if (!r || r.fail) {
+    $('state').innerHTML = '<span class="bad">● Not reached</span><div class="muted"></div>';
+    $('state').querySelector('.muted').textContent = r && r.fail === 'stale'
+      ? 'Your PC answered, but its pair code has changed (Work Chat Android was turned off and on, or Work was updated). Tap Pair with another code and type the one in its Work Chat › Settings › Remote, or scan its QR code.'
+      : r && r.fail === 'certificate'
+      ? 'Something else answered at your PC’s address, not your PC: its certificate isn’t the one in the code, so nothing was sent. If you turned Work Chat Android off and on, scan the new code.'
+      : r && r.fail === 'tunnel'
+      ? 'Away from the PC’s Wi-Fi, the app couldn’t open the way to it (EasyTier stopped).'
+      : W.far()
+      ? 'Is Work running on the PC, with Work Chat Android on in its Settings › Remote, and the phone online? Turning Work Chat Android off and on gives a new code: scan it again.'
+      : 'Is the phone on the same Wi-Fi, Work running on the PC, and Work Chat Android on in its Settings › Remote? Turning it off and on gives a new code: scan it again.';
+    if (r && r.log) {
+      const d = document.createElement('details'), pre = document.createElement('pre');
+      d.innerHTML = '<summary class="muted">Details</summary>';
+      pre.style.cssText = 'white-space:pre-wrap;font-size:12px;overflow:auto'; pre.textContent = r.log.split('\n').slice(-12).join('\n');
+      d.append(pre); $('state').append(d);
+    }
+    return extras();
+  }
+  const pc = r.hello;
+  $('state').innerHTML = '<span class="ok">● Connected</span> to <b></b><div class="muted"></div>';
+  $('state').querySelector('b').textContent = pc.pc;
+  $('state').querySelector('.muted').textContent = 'Work ' + pc.version + (r.via === 'tunnel' ? ', through its network (you’re away from its Wi-Fi).' : '.');
+  const go = () => { const o = W.takeOpen(); location.href = r.base + 'app/' + (o ? '?open=' + encodeURIComponent(o) : ''); };
+  // The update: over Chat's own line, wherever the phone is (2.6.43); before, only on the PC's Wi-Fi.
+  // Only a newer app than this one (a PC not yet updated offered its older app as an update).
+  const newer = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); return false; };
+  const update = newer(pc.version, mine) && (W.update || W.dl());
+  if (update && W.update) {
+    const b = button('Update to ' + pc.version + ' from your PC', () => {
+      W.update(pc.version);
+      b.disabled = true; b.textContent = 'Downloading ' + pc.version + '…';
+      b.insertAdjacentHTML('afterend', '<div class="muted">Android asks to install it once it’s in (the first time, to allow updates from Work Chat). Its notification shows how far it is.</div>');
+    }, true);
+  } else if (update) {
+    const a = document.createElement('a');
+    a.className = 'btn primary'; a.href = W.dl() + 'Work-Chat-' + pc.version + '.apk';
+    a.textContent = 'Update to ' + pc.version + ' from your PC';
+    $('more').append(a);
+    if (r.via === 'tunnel') a.insertAdjacentHTML('afterend', '<div class="muted">The update downloads on the PC’s Wi-Fi.</div>');
+  }
+  if (!W.secure()) {
+    // An address from before 2.6.40: Chat now goes only over an encrypted line, set up from the QR code.
+    $('state').insertAdjacentHTML('beforeend', '<div class="muted">To connect securely, scan the code in the PC’s Settings › Remote again and tap <b>Open in Work Chat</b>.</div>');
+  } else if (pc.chat) {
+    if (!update && !opened) { opened = true; return go(); } // straight into Chat
+    button('Open Work Chat', go, !update);
+  }
+  extras();
+};
+check();
+</script></body></html>

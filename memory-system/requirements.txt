@@ -1,0 +1,13 @@
+# Python 3.12. tiktoken (with its o200k_base file) and the embedding model are already in vendor/.
+# The tiktoken in vendor/py is built for Windows and Python 3.12; on any other system, also: pip install tiktoken
+# Versions are the ones this was tested with.
+numpy          # 2.5.4
+jieba          # 0.42.1, Chinese words
+wordfreq       # 3.1.1, word weights (formula 5)
+regex          # used by tiktoken and wordfreq
+cryptography   # 50.0.2, sealing
+# for meaning search with the model in vendor/models (without them, search is keyword only)
+onnxruntime    # 1.31.0
+tokenizers     # 0.23.3
+# optional: Japanese words (jieba is used otherwise)
+janome         # 0.5.2

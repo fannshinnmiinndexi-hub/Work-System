@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "sample site",
+      "port": 8642,
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["scripts/serve.cjs", "8642"]
+    }
+  ]
+}

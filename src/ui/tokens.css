@@ -1,0 +1,16 @@
+/* Shared by Work (work/src/styles.css imports it) and MiniBrowser (index.html links it):
+   sizes and shapes. Colours: src/ui/colours.css and work/src/colours.css, from src/themes.cjs. */
+:root {
+  /* Shapes and sizes */
+  --radius-control: 8px;
+  --radius-field: 9px;
+  --radius-surface: 12px;
+  --icon-button: 32px;
+  --toggle-w: 30px;
+  --toggle-h: 28px;
+  --caption-w: 46px;
+  --shadow-menu: 0 10px 30px #0000001f, 0 2px 6px #00000012;
+  --focus-ring: 2px solid var(--accent);
+  --ease: .15s ease;
+}
+@media (prefers-reduced-motion: reduce) { :root { --ease: 0s; } }
