@@ -1,0 +1,35 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src data:">
+<style id="work-styles"></style>
+<style>
+  html, body { background: transparent !important; margin: 0; height: 100%; overflow: hidden; }
+  .popup-menu { animation: none; }
+</style>
+</head>
+<body>
+<script>
+  // Work's own menu markup and styles; a click on a row reports it, anything else closes the menu.
+  window.menuOverlay.onShow(({ html, css, dark }) => {
+    document.getElementById('work-styles').textContent = css;
+    document.documentElement.classList.toggle('dark', !!dark);
+    document.body.classList.toggle('dark', !!dark);
+    document.body.innerHTML = html;
+  });
+  // The layer is emptied as it closes, so an old menu never shows again.
+  const finish = (index) => { document.body.replaceChildren(); window.menuOverlay.choose(index); };
+  document.addEventListener('mousedown', (e) => {
+    if (!e.target.closest?.('.popup-menu')) { finish(null); return; }
+    e.preventDefault();
+  });
+  document.addEventListener('click', (e) => {
+    const row = e.target.closest?.('.popup-item');
+    if (row && !row.classList.contains('disabled')) finish(Number(row.dataset.index));
+  });
+  document.addEventListener('contextmenu', (e) => { e.preventDefault(); finish(null); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') finish(null); });
+</script>
+</body>
+</html>

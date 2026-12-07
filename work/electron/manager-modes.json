@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "modes": [
+    {
+      "id": "full",
+      "label": "full session",
+      "inherit": true
+    }
+  ],
+  "former": [
+    {
+      "id": "lite",
+      "tools": [
+        "Read",
+        "Grep",
+        "Edit",
+        "Write",
+        "WebSearch",
+        "ToolSearch"
+      ],
+      "mcp": [
+        "lite/lite-tools.json"
+      ],
+      "optionalMcp": {
+        "WORK_BROWSER": "work-browser.json"
+      },
+      "settings": "lite/settings.json",
+      "prompt": "lite/system-prompt.md",
+      "script": "lite/claude-lite.ps1"
+    },
+    {
+      "id": "minimal",
+      "tools": [
+        "Read"
+      ],
+      "mcp": [],
+      "settings": "minimal/settings.json",
+      "prompt": "minimal/system-prompt.md",
+      "script": "minimal/claude-minimal.ps1"
+    },
+    {
+      "id": "dreaming",
+      "tools": [
+        "Bash",
+        "Read",
+        "Write",
+        "Edit"
+      ],
+      "mcp": [],
+      "settings": "dreaming/settings.json",
+      "prompt": "dreaming/system-prompt.md",
+      "script": "dreaming/claude-dreaming.ps1"
+    }
+  ],
+  "deepseek": {
+    "dropTools": [
+      "ToolSearch"
+    ],
+    "permissionMode": "default"
+  }
+}

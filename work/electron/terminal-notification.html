@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>Work terminal notification</title>
+<style>
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.45 "Segoe UI", sans-serif; }
+  main { box-sizing: border-box; height: 108px; border: 1px solid var(--line); padding: 10px 12px; }
+  strong, p { display: block; margin: 0; padding-right: 30px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  p { color: var(--muted); }
+  button { color: var(--fg); background: var(--surface); font: inherit; border: 1px solid var(--line); border-radius: 9px; padding: 4px 10px; cursor: pointer; }
+  button:hover { background: var(--hover); }
+  button:focus-visible { outline: 2px solid var(--accent); }
+  #open { margin-top: 6px; }
+  #dismiss { position: absolute; top: 7px; right: 8px; padding: 0 7px; font-size: 18px; }
+</style>
+</head>
+<body>
+<main>
+  <strong id="status"></strong>
+  <p id="terminal"></p>
+  <button id="open">Open terminal</button>
+  <button id="dismiss" aria-label="Dismiss">×</button>
+</main>
+<script>
+  terminalNotification.onShow(({ title, label, button, colors }) => {
+    document.getElementById('open').textContent = button || 'Open terminal';
+    for (const [key, value] of Object.entries(colors)) document.documentElement.style.setProperty(key, value);
+    document.getElementById('status').textContent = title;
+    document.getElementById('terminal').textContent = label;
+  });
+  for (const action of ['open', 'dismiss']) document.getElementById(action).onclick = () => terminalNotification.action(action);
+  document.addEventListener('keydown', event => { if (event.key === 'Escape') terminalNotification.action('dismiss'); });
+</script>
+</body>
+</html>

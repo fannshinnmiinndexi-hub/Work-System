@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sample site</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main>
+    <span class="tag">Work · sample workspace</span>
+    <h1>Sample site</h1>
+    <p>Served by <code>scripts/serve.cjs</code>, started by Work from <code>.work/launch.json</code>.</p>
+    <p>Edit <code>site/index.html</code> in Work's Files panel, save, and reload this tab.</p>
+    <section class="card">
+      <label for="note">Try the browser tools on this box</label>
+      <input id="note" placeholder="Ask Claude Code to type here">
+      <button id="count" type="button">Clicked 0 times</button>
+    </section>
+  </main>
+  <script>
+    let clicks = 0;
+    document.getElementById('count').addEventListener('click', (e) => { e.target.textContent = `Clicked ${++clicks} time${clicks === 1 ? '' : 's'}`; });
+  </script>
+</body>
+</html>

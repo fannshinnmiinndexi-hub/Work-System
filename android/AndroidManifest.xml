@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Work Chat Android (her ask, 2026-12-06): Work Chat on her phone, a controller of the PC's Work Chat.
+     Installed from the PC's download page; it shows the PC's Work Chat, in step with it. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="work.chat.android">
+  <uses-permission android:name="android.permission.INTERNET" />
+  <!-- The line to the PC stays open with the window closed (ChatService), until its Exit. -->
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+  <!-- extractNativeLibs: EasyTier (lib/arm64-v8a/libeasytier.so) runs as a program, from the app's library folder. -->
+  <uses-permission android:name="android.permission.VIBRATE" />
+  <!-- The app's update from the PC opens Android's installer (Bridge.update); Android asks her once. -->
+  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+  <!-- android:icon: Work's </> (android/res), as on the PC. -->
+  <application android:label="Work Chat" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:usesCleartextTraffic="true" android:allowBackup="false" android:extractNativeLibs="true"
+      android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+    <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask"
+        android:configChanges="orientation|screenSize|keyboardHidden|uiMode" android:windowSoftInputMode="adjustResize">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+      <!-- "Open in Work Chat" on the PC's download page: workchat://connect?u=<the PC's address> -->
+      <intent-filter>
+        <action android:name="android.intent.action.VIEW" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <category android:name="android.intent.category.BROWSABLE" />
+        <data android:scheme="workchat" android:host="connect" />
+      </intent-filter>
+    </activity>
+    <!-- Android 8 and 9: files from the PC, opened by other apps (Files.java). -->
+    <provider android:name=".Files" android:authorities="work.chat.android.files" android:exported="false" android:grantUriPermissions="true" />
+    <service android:name=".ChatService" android:exported="false" android:stopWithTask="false" android:foregroundServiceType="specialUse">
+      <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Keeps the line to the PC's Work Chat open while the window is closed" />
+    </service>
+  </application>
+</manifest>

@@ -1,0 +1,407 @@
+/* Dreaming: only what Work's styles (work/src/styles.css, imported first) have no part for, made
+   from Work's sizes, colours and shapes: 32 px rows with 8 px corners, 9 px controls, muted 13 px
+   secondary text, no lines inside a panel. */
+
+/* Show the real shells, using the same empty card in both until the reads finish. */
+.dg-startup-card { display: none; position: absolute; inset: 0; }
+body.dg-preparing .dg-startup-card { display: block; }
+body.dg-preparing :is(.dg-view, .dg-detail, .dg-detail-head .ptabs, .dg-detail-head .dg-actions, .editor-top .crumb) { visibility: hidden; }
+
+.dg-actions, .dg-tools { display: flex; align-items: center; gap: 4px; flex: none; }
+.dg-tools { gap: 8px; margin-left: 12px; }
+.dg-tools:empty { display: none; }
+
+.dg-tools .btn { padding: 5px 12px; }
+.dg-actions .icon-btn.on { background: var(--on-bg); color: var(--on-fg); }
+.btn.danger { color: var(--danger); }
+.btn.danger:hover { background: color-mix(in srgb, var(--danger) 10%, transparent); }
+.prompt-actions .btn.danger { background: var(--danger); border-color: var(--danger); color: #fff; }
+.btn:disabled { opacity: .5; cursor: default; }
+.faint { color: var(--faint); }
+
+/* tabs: a count after the label, a colour dot before it */
+.dg-count { color: var(--faint); font-size: 12px; font-variant-numeric: tabular-nums; }
+.ptab.active .dg-count { color: var(--muted); }
+.dg-count.warn { color: var(--danger); }
+.ptab.preview .ptab-label { padding-right: 2px; }   /* the italic's last letter isn't clipped */
+.dg-storage { width: 380px; padding: 10px 12px 10px; cursor: default; }
+.dg-st-title { font-size: 13px; font-weight: 600; color: var(--muted); margin: 0 0 8px; }
+.dg-st-row { display: grid; grid-template-columns: 26px 1fr 74px 120px; align-items: center; column-gap: 10px; height: 32px; padding: 0 8px; margin: 0 -8px; border-radius: 8px; cursor: pointer; outline: none; font-size: 13px; font-variant-numeric: tabular-nums; }
+.dg-st-row:hover, .dg-st-row:focus-visible { background: var(--hover); }
+.dg-st-row.current { background: var(--sel); }
+.dg-st-l { color: var(--fg); font-weight: 600; }
+.dg-st-bar { height: 6px; border-radius: 3px; background: var(--hover); overflow: hidden; }
+.dg-st-bar i { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
+.dg-st-row.over .dg-st-bar i { background: var(--danger); }
+.dg-st-row.over .dg-st-t { color: var(--danger); }
+.dg-st-n, .dg-st-t { color: var(--muted); text-align: right; }
+.dg-st-foot { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); color: var(--faint); font-size: 12.5px; }
+.ptab.dg-over .ptab-label { color: var(--danger); }
+.dg-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.ptab:not(.active) .dg-dot { opacity: .45; }
+
+/* the sidebar tree */
+.tree-row .tree-dir.dg-badge { margin-left: auto; font-variant-numeric: tabular-nums; }
+.tree-row .tree-dir.dg-badge.warn { color: var(--danger); }
+.dg-group { padding: 14px 12px 4px; color: var(--faint); font-size: 12.5px; font-weight: 600; letter-spacing: .02em; user-select: none; cursor: default; }
+.dg-group:first-child { padding-top: 4px; }
+
+/* the view: scrolls under the path row */
+.dg-view { overflow: auto; }
+.dg-view::-webkit-scrollbar, .dg-detail::-webkit-scrollbar { width: 10px; }
+.dg-view::-webkit-scrollbar-thumb, .dg-detail::-webkit-scrollbar-thumb { background: var(--scroll-thumb); border-radius: 10px; border: 3px solid var(--bg); }
+.dg-empty { min-height: 100%; padding: 24px; }
+.dg-empty .empty-card .btn { margin-top: 4px; }
+.dg-loading { color: var(--faint); padding: 18px 22px; font-size: 13px; }
+/* a view's loading line and its one result sit in the middle of the panel, as Work's empty card */
+.dg-view > .dg-loading, .dg-view > .dg-center { min-height: 100%; display: flex; align-items: center; justify-content: center; padding: 24px; }
+.dg-view > .dg-loading { font-size: 14px; }
+.empty-card.dg-result { max-width: 720px; text-align: left; align-items: stretch; }
+.empty-card.dg-result h2 { text-align: center; }
+.dg-result ul { margin: 6px 0 0; padding-left: 20px; font-size: 14px; line-height: 1.5; }
+.dg-result .dg-problems li { color: var(--danger); }
+.dg-result .dg-notes li { color: var(--muted); }
+.dg-result p { text-align: center; }
+.dg-status { color: var(--faint); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dg-read { padding: 40px 28px 64px; }
+
+/* lists: Work's tree rows, with columns */
+.dg-list { padding: 4px 8px 16px; }
+.dg-list.tight { padding: 0; margin: 0 -10px; }
+.dg-row { display: grid; grid-template-columns: 86px minmax(0, 1fr) auto auto 52px; align-items: center; column-gap: 14px; height: 32px; padding: 0 10px; border-radius: 8px; cursor: pointer; color: var(--fg); font-size: 14px; outline: none; }
+.dg-row:hover { background: var(--hover); }
+.dg-row.selected { background: var(--sel); }
+.dg-row:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+.dg-row > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dg-row .c-date, .dg-row .c-kind, .dg-row .c-area { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.dg-row .c-area { color: var(--faint); max-width: 140px; }
+.dg-row .c-num { color: var(--faint); font-size: 12.5px; text-align: right; font-variant-numeric: tabular-nums; }
+.dg-row .c-num.now { color: var(--accent); }
+.dg-row.file { grid-template-columns: minmax(0, 1fr) auto; }
+.dg-row.file.day { grid-template-columns: 86px minmax(0, 1fr) auto; }
+.dg-row.file .c-area { max-width: 220px; }
+/* Profile's folders, as Work's file tree: a level indents 18 px; files line up with folder names */
+.dg-row.tree { padding-left: calc(10px + var(--depth, 0) * 18px); }
+.dg-row.tree .c-title { display: flex; align-items: center; gap: 6px; }
+.dg-row.tree .c-title > span { overflow: hidden; text-overflow: ellipsis; }
+.dg-row.tree:not(.dir) .c-title { padding-left: 20px; }
+.dg-row.tree .ico { flex: none; color: var(--muted); }
+/* pictures in the Detail panel: one fits the column (a click: actual size), a folder's as a grid */
+.dg-picture { display: grid; place-items: center; cursor: zoom-in; }
+.dg-picture img { max-width: 100%; max-height: calc(100vh - 220px); border-radius: 6px; box-shadow: 0 1px 6px #0002; }
+.dg-picture.actual { display: block; overflow: auto; cursor: zoom-out; }
+.dg-picture.actual img { max-width: none; max-height: none; }
+.dg-picture-info { margin-top: 10px; text-align: center; color: var(--faint); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.dg-pre.dg-file-text { margin: 0; }
+.dg-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 12px; }
+.dg-thumb { display: flex; flex-direction: column; gap: 6px; padding: 6px; border: 0; border-radius: 10px; background: transparent; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; min-width: 0; }
+.dg-thumb:hover { background: var(--hover); }
+.dg-thumb:focus-visible { outline: var(--focus-ring); }
+.dg-thumb img, .dg-thumb > .ico { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 7px; background: var(--hover); }
+.dg-thumb span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dg-row.fix { grid-template-columns: 96px minmax(0, 1fr) auto auto; }
+.dg-row.fix .c-kind { color: var(--muted); }
+.dg-fix .dg-pre { font-weight: 400; }
+.dg-fix .dg-fix-status { color: var(--muted); }
+.dg-row.skip { grid-template-columns: 86px minmax(0, 1fr) auto auto; }
+.dg-list.tight .dg-row { grid-template-columns: 86px minmax(0, 1fr) 30px; }
+.dg-row.b2 .c-title { opacity: .8; } .dg-row.b3 .c-title { opacity: .65; } .dg-row.b4 .c-title { opacity: .5; }
+
+/* fields above a list (Search, Log): Work's filter field and plain 32 px controls */
+.dg-form-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 18px 6px; }
+.dg-form-top[hidden] { display: none; }
+.dg-date { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
+.dg-date input { flex: 0 0 150px; min-width: 0; }
+.dg-side-more:empty { display: none; }
+.dg-side-more { margin-top: 8px; }
+.dg-form-top .filter-wrap { margin: 0; flex: 1; min-width: 240px; }
+.dg-input, .dg-select { height: 32px; border: 1px solid var(--line); border-radius: 9px; padding: 0 10px; font: inherit; font-size: 14px; color: var(--fg); background: transparent; outline: 0; min-width: 0; }
+.dg-input { flex: 1; min-width: 160px; }
+.dg-input.short { flex: 0 0 150px; min-width: 0; }
+.dg-input::placeholder { color: var(--faint); }
+.dg-input:focus, .dg-select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.dg-select { padding-right: 6px; cursor: pointer; }
+.dg-select option { background: var(--bg); color: var(--fg); }
+.filter-wrap.dg-find { margin: 0; width: 220px; height: 30px; }
+
+/* plain text: the log, a block's older copies, a fix */
+.dg-pre { margin: 8px 18px 24px; padding: 12px 14px; background: var(--hover); border-radius: 10px; font: 12.5px/1.55 var(--mono); color: var(--fg); white-space: pre-wrap; overflow-wrap: anywhere; }
+.dg-pre[hidden] { display: none; }
+.md-body .dg-pre { margin: 8px 0 18px; }
+.dg-diff .add { color: #2f7d3f; } .dg-diff .del { color: var(--danger); }
+body.dark .dg-diff .add { color: #7fd18f; }
+
+/* the Detail panel: Work's Markdown view, a size smaller for the narrower column */
+.dg-detail-body { flex-direction: column; border-top: 1px solid var(--line); }
+.dg-detail { flex: 1; overflow: auto; padding: 32px 26px 56px; }
+.md-body.dg-side { font-size: 16px; line-height: 1.5; max-width: 640px; }
+.md-body .dg-title { font-size: 22px; margin: 0 0 6px; }
+.md-body .dg-meta, .dg-meta { font-family: var(--ui-font); font-size: 13px; line-height: 1.5; color: var(--muted); margin: 0 0 16px; word-spacing: normal; }
+.md-body .dg-text { white-space: pre-wrap; margin: 0 0 18px; }
+.md-body .dg-h, .dg-h { font-family: var(--ui-font); font-size: 12.5px; font-weight: 600; color: var(--muted); margin: 26px 0 8px; letter-spacing: 0; }
+.md-body .dg-small { font-size: 14px; }
+.dg-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; font-family: var(--ui-font); }
+
+/* Doctor */
+.md-body .dg-problems li { color: var(--danger); font-family: var(--ui-font); font-size: 14px; }
+.md-body .dg-notes li { color: var(--muted); font-family: var(--ui-font); font-size: 14px; }
+
+/* Settings: Work's server list */
+.dg-settings { padding: 18px 22px 40px; }
+.dg-set { gap: 16px; }
+.dg-set-what { flex: 1; min-width: 0; }
+.dg-set-what .srv-name { white-space: normal; }
+.dg-set-text { color: var(--muted); font-size: 13px; margin-top: 2px; overflow-wrap: anywhere; }
+.dg-set-group { color: var(--muted); font-size: 12.5px; font-weight: 600; margin: 24px 0 8px 4px; }
+.dg-switch { display: flex; align-items: center; gap: 6px; color: var(--muted); cursor: pointer; }
+.dg-settings .dg-pre { margin: 18px 0 0; }
+
+/* dialogs: Work's prompt box, with fields */
+.prompt-box.dg-dialog { width: min(460px, calc(100vw - 40px)); max-height: 80vh; display: flex; flex-direction: column; }
+.prompt-box.dg-dialog.wide { width: min(760px, calc(100vw - 40px)); }
+.dg-dialog.dg-suggestion-dialog { box-shadow: inset 0 2px 0 var(--accent), 0 12px 48px #0004; }
+.dg-dialog .choose-detail { max-height: 34vh; }
+/* A suggestion's pop-up (suggest.js). */
+.dg-dialog-html { overflow: auto; min-height: 0; font-size: 13.5px; line-height: 1.55; color: var(--fg); }
+.dg-dialog-html p, .dg-dialog-html ul { margin: 8px 0 0; }
+.dg-dialog-html ul { padding-left: 18px; }
+.dg-dialog-html b { font-weight: 600; }
+.dg-sg-lines li, .dg-sg-text { white-space: pre-wrap; }
+.dg-sg-why, .dg-sg-from { color: var(--muted); }
+.dg-sg-from { font-size: 12px; }
+.dg-fields { display: flex; flex-direction: column; gap: 10px; margin-top: 6px; overflow: auto; min-height: 0; padding: 2px; }
+.dg-fields.grid { display: grid; grid-template-columns: 1fr 1fr; }
+.dg-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.dg-field.full { grid-column: 1 / -1; }
+.dg-field > span { color: var(--muted); font-size: 12.5px; }
+.prompt-input.dg-select { height: 36px; }
+.prompt-input.dg-area { height: 110px; padding: 8px 10px; resize: vertical; line-height: 1.5; }
+.prompt-input.dg-area.code { height: 46vh; font: 12.5px/1.55 var(--mono); }
+.dg-err { color: var(--danger); font-size: 13px; min-height: 0; margin-top: 8px; white-space: pre-wrap; }
+.dg-err:empty { margin: 0; }
+.toast.error { background: var(--danger); color: #fff; max-width: min(640px, calc(100vw - 40px)); }
+.popup-menu.dg-menu-tall { max-height: 70vh; overflow: auto; }
+
+/* People: the net */
+.dg-view.dg-people { display: flex; flex-direction: column; overflow: hidden; }
+.dg-people #net { flex: 1; min-height: 0; position: relative; }
+.netsvg { width: 100%; height: 100%; display: block; cursor: grab; }
+.netsvg.panning { cursor: grabbing; }
+.netsvg line, .netsvg path, .netsvg .ring { vector-effect: non-scaling-stroke; }
+.netsvg .ring { fill: none; stroke: var(--line); stroke-dasharray: 2 5; }
+.netsvg .ring-label { fill: var(--faint); font-size: 11px; }
+.netsvg .edge-pp { fill: none; stroke: var(--muted); stroke-width: 1.2; opacity: .55; }
+.netsvg .edge-co { fill: none; stroke: var(--faint); stroke-width: 1; stroke-dasharray: 3 4; opacity: .7; }
+.node { cursor: pointer; outline: none; }
+.node .inv { transform: scale(var(--inv, 1)); }
+.node .name { fill: var(--fg); font-size: 12px; text-anchor: middle; paint-order: stroke; stroke: var(--bg); stroke-width: 4px; stroke-linejoin: round; }
+.node .name.me { font-weight: 600; }
+.node .halo { fill: none; stroke: var(--accent); stroke-width: 2.5; opacity: 0; }
+.node:hover .halo, .node.selected .halo, .node:focus-visible .halo { opacity: 1; }
+.node.near-2 { opacity: .72; } .node.near-3 { opacity: .5; } .node.near-4 { opacity: .3; }
+.node.archived { opacity: .28; }
+.dg-legend { position: absolute; left: 18px; bottom: 12px; right: 18px; display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12px; color: var(--muted); pointer-events: none; }
+.dg-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.dg-legend i { width: 14px; height: 3px; border-radius: 2px; display: inline-block; }
+.dg-legend i.knows { background: var(--muted); height: 1.5px; }
+.dg-legend i.together { border-top: 1.5px dashed var(--faint); height: 0; }
+.dg-suggest { display: flex; align-items: center; gap: 10px; margin: 10px 14px 0; padding: 6px 8px 6px 12px; border-radius: 10px; background: var(--hover); font-size: 13px; color: var(--muted); }
+.dg-suggest .ico { color: var(--accent); }
+.dg-suggest .what { flex: 1; min-width: 0; }
+.dg-suggest .what b { color: var(--fg); font-weight: 600; }
+.dg-suggest .from { color: var(--faint); margin-left: 6px; }
+.dg-suggest .btn { padding: 4px 12px; }
+.dg-suggest.problem, .dg-suggest.problem .ico { color: var(--danger); }
+
+/* a person, in the Detail panel */
+.dg-person { max-width: 640px; }
+.dg-person-top { display: flex; align-items: center; gap: 16px; margin-bottom: 18px; }
+.dg-person-top h2 { font: 600 23px/1.25 var(--serif); margin: 0; }
+.dg-person-top .also { color: var(--muted); font-size: 13px; margin-top: 2px; }
+.dg-facts { display: flex; flex-direction: column; }
+.dg-fact { display: grid; grid-template-columns: 110px 1fr; gap: 10px; padding: 5px 0; font-size: 14px; }
+.dg-fact > span:first-child { color: var(--muted); }
+.dg-fact a { color: var(--link); text-decoration: none; }
+.dg-fact a:hover { text-decoration: underline; }
+.close-dots { display: inline-flex; gap: 3px; vertical-align: middle; margin-right: 8px; }
+.close-dots i { width: 8px; height: 8px; border-radius: 50%; background: var(--pill); }
+.close-dots i.on { background: var(--accent); }
+.dg-notes-text { white-space: pre-wrap; font: 16px/1.5 var(--serif); }
+
+/* People's type tabs switch on and off: on is Work's pill, without the accent line of a chosen tab */
+.ptab.dg-toggle.active { box-shadow: none; }
+.ptab.dg-toggle:not(.active) { color: var(--faint); }
+.dg-zoom { position: absolute; right: 14px; bottom: 8px; display: flex; gap: 2px; }
+.dg-legend { right: 120px; }
+
+/* loading lines elsewhere sit in the middle too */
+.dg-detail > .dg-loading { min-height: 100%; display: flex; align-items: center; justify-content: center; font-size: 14px; }
+#list > .dg-loading { text-align: center; padding-top: 18vh; font-size: 14px; }
+
+/* the calendar under a date field, in Work's menu box */
+.dg-cal { width: 260px; padding: 8px 10px 6px; cursor: default; }
+.dg-cal-head { display: flex; align-items: center; gap: 2px; margin-bottom: 4px; }
+.dg-cal-head span { flex: 1; font-size: 13.5px; font-weight: 600; color: var(--fg); padding-left: 4px; }
+.dg-cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+.dg-cal-wd { text-align: center; font-size: 11.5px; color: var(--faint); padding: 4px 0; }
+.dg-cal-grid button, .dg-cal-foot button { border: 0; background: transparent; color: var(--fg); font: inherit; font-size: 13px; height: 30px; border-radius: 7px; cursor: pointer; font-variant-numeric: tabular-nums; }
+.dg-cal-grid button:hover, .dg-cal-foot button:hover { background: var(--hover); }
+.dg-cal-grid button.out { color: var(--faint); }
+.dg-cal-grid button.today { box-shadow: inset 0 0 0 1px var(--line); }
+.dg-cal-grid button.on { background: var(--on-bg); color: var(--on-fg); }
+.dg-cal-foot { display: flex; justify-content: space-between; margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--line); }
+.dg-cal-foot button { padding: 0 10px; color: var(--accent); }
+.md-preview .dg-person { zoom: var(--text-zoom, 1); }
+
+/* The view's filter in the bar: Work's filter field, its blue ring always on. */
+.phead .filter-wrap.dg-bar-find { margin: 0 14px 0 10px; width: 320px; flex: 0 1 320px; min-width: 140px; height: 32px; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.phead .filter-wrap.dg-bar-find[hidden] { display: none; }
+.dg-row[hidden] { display: none !important; }
+.dg-no-match { color: var(--muted); padding: 24px 16px; text-align: center; }
+.dg-type-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 8px; vertical-align: 1px; }
+
+/* ---------------- Diary: a calendar of the days written on, and each entry as a page */
+.dg-diary { padding: 8px 18px 32px; }
+.dg-diary > .dg-row { margin: 0 -10px 4px; }
+.dg-dmonth { margin: 18px 0 26px; }
+.dg-dmonth h3 { font: 600 22px/1.2 var(--serif); margin: 0 0 12px; color: var(--fg); display: flex; align-items: baseline; gap: 8px; }
+.dg-dmonth h3 span { font-weight: 400; color: var(--muted); }
+.dg-dmonth h3 small { margin-left: auto; font: 13px var(--ui-font); color: var(--faint); }
+.dg-dcal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.dg-dwd { font-size: 11.5px; color: var(--faint); text-align: center; padding-bottom: 2px; }
+.dg-dday { min-height: 64px; border-radius: 8px; padding: 6px 7px; display: flex; flex-direction: column; gap: 3px; color: var(--faint); font: inherit; text-align: left; border: 0; background: transparent; min-width: 0; }
+.dg-dday b { font: 500 13px var(--ui-font); font-variant-numeric: tabular-nums; }
+.dg-dday.out { visibility: hidden; }
+.dg-dday b em { font-style: normal; font-weight: 400; margin-left: 5px; }
+.dg-dday.has { background: var(--hover); color: var(--fg); cursor: pointer; }
+.dg-dday.has span { font: italic 12.5px/1.3 var(--serif); color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.dg-dday.has:hover { background: var(--sel); }
+.dg-dday.selected { background: var(--sel); box-shadow: inset 0 0 0 1.5px var(--accent); }
+.dg-dday:focus-visible { outline: var(--focus-ring); }
+.dg-dday.dim, .dg-lane.dim, .dg-row.dim { opacity: .25; }
+
+/* the page: warm paper with faint ruled lines, the date written out above the title */
+/* the ruled lines fade in: from the page's sides, and down from its top */
+.dg-page { --paper: #fbf7ee; --rule: #e9e1cf; max-width: 640px; margin: 0 auto; padding: 34px 38px 30px; border-radius: 4px; box-shadow: 0 1px 2px #0001, 0 8px 28px #0000000d; color: #2b2620;
+  background: linear-gradient(90deg, var(--paper), transparent 18%, transparent 82%, var(--paper)),
+    linear-gradient(var(--paper) 30px, transparent 180px),
+    repeating-linear-gradient(transparent 0 31px, var(--rule) 31px 32px) 0 6px,
+    var(--paper); }
+body.dark .dg-page { --paper: #24211d; --rule: #322e28; color: #e8e1d4; box-shadow: 0 1px 2px #0004; }
+.dg-page-date { font: italic 15px var(--serif); color: #9a8a6c; margin-bottom: 4px; }
+.dg-page-title { font: 600 28px/1.2 var(--serif); margin: 0 0 18px; letter-spacing: -0.01em; }
+.dg-page .md-body.dg-side { color: inherit; font-size: 17px; line-height: 32px; max-width: none; }
+.dg-page .md-body p { margin: 0 0 32px; }
+.dg-leaves { display: flex; justify-content: space-between; gap: 12px; margin-top: 8px; padding-top: 14px; border-top: 1px solid var(--rule); }
+.dg-leaf { display: flex; align-items: center; gap: 10px; max-width: 48%; padding: 6px 8px; border: 0; border-radius: 8px; background: transparent; color: inherit; font: 15px var(--serif); cursor: pointer; text-align: left; }
+.dg-leaf.next { text-align: right; margin-left: auto; }
+.dg-leaf:hover { background: #0000000a; }
+body.dark .dg-leaf:hover { background: #ffffff0d; }
+.dg-leaf span { display: flex; flex-direction: column; min-width: 0; }
+.dg-leaf small { font: 12px var(--ui-font); color: #9a8a6c; }
+
+/* ---------------- Milestones: the threads plainly, each with its colour */
+.dg-th-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--th); margin-right: 10px; vertical-align: 1px; }
+.dg-row.tree .c-title .dg-th-dot { flex: none; margin-right: 2px; }
+.dg-row.waiting .c-title { color: var(--muted); font-style: italic; }
+.dg-wait-h { margin: 18px 18px 4px; }
+/* a thread in the Detail panel: a page, as the diary's, its milestones down a line in its colour */
+.dg-tpage .dg-page-date { color: var(--th); font-style: normal; font: 600 12px var(--ui-font); letter-spacing: .04em; text-transform: uppercase; }
+.dg-tabout { font-style: italic; margin-bottom: 8px; }
+.dg-tm { position: relative; margin: 0 0 0 6px; padding: 8px 0 18px 22px; border-left: 2px solid color-mix(in srgb, var(--th) 30%, transparent); border-radius: 0; }
+.dg-tm:last-of-type { border-left-color: transparent; }
+.dg-tm::before { content: ''; position: absolute; left: -7px; top: 13px; width: 8px; height: 8px; border-radius: 50%; border: 2px solid var(--th); background: var(--paper); }
+.dg-tm-date { font: italic 14px var(--serif); color: #9a8a6c; }
+.dg-tm h2 { font: 600 20px/1.25 var(--serif); margin: 2px 0 8px; }
+.dg-tpage .md-body.dg-side { font-size: 17px; line-height: 1.55; }
+.dg-tpage .md-body p { margin: 0 0 12px; }
+.dg-tm-refs { display: flex; flex-direction: column; gap: 2px; font: 11.5px/1.45 var(--mono); color: var(--faint); opacity: .85; }
+.dg-tm-none, .dg-tm-problems { color: var(--muted); font-size: 14px; }
+q.dg-q { quotes: none; color: color-mix(in srgb, var(--th, currentColor) 55%, currentColor); font-style: italic; }
+
+/* ---------------- Dreams: the moon is the chance a dream is still in mind */
+/* ---------------- One life, three ways: a page's links to the others of its day */
+.dg-links-slot:empty { display: none; }
+.dg-links { display: flex; flex-direction: column; gap: 6px; margin: 18px 0 6px; padding-top: 12px; border-top: 1px solid var(--rule, var(--line)); font: 13px var(--ui-font); }
+.dg-links-row { display: flex; align-items: baseline; gap: 10px; }
+.dg-links-h { flex: 0 0 150px; color: #9a8a6c; font-style: italic; font-family: var(--serif); font-size: 14px; }
+.dg-links-l { display: flex; flex-wrap: wrap; gap: 4px 14px; min-width: 0; }
+.dg-link { display: inline-flex; align-items: center; gap: 6px; padding: 1px 0; border: 0; background: none; color: inherit; font: 14px var(--serif); text-align: left; cursor: pointer; text-decoration: underline; text-decoration-color: #9a8a6c66; text-underline-offset: 3px; }
+.dg-link:hover { text-decoration-color: currentColor; }
+.dg-link .dg-th-dot { margin-right: 0; }
+.dg-tm .dg-links { margin: 4px 0 8px; padding-top: 0; border-top: 0; }
+.dg-night .dg-links { border-top-color: #ffffff1a; }
+.dg-night .dg-links-h { color: var(--dim); }
+.dg-night .dg-link { text-decoration-color: #ffffff40; }
+.dg-night .dg-link .dg-moon .dark { fill: #ffffff14; }
+.dg-night .dg-link .dg-moon .lit { fill: #f3ecd2; }
+
+/* ---------------- Tonight: today in one place */
+.dg-tonight { padding: 14px 24px 32px; max-width: 760px; }
+.dg-tn-head h1 { font: 600 30px/1.15 var(--serif); margin: 0 0 6px; }
+.dg-tn-head .dg-page-date { color: var(--muted); }
+.dg-tn-sec { margin-top: 18px; }
+.dg-tn-sec .dg-h { margin: 0 0 4px; }
+.dg-tn-sec .dg-row { margin: 0 -10px; }
+.dg-tn-none { margin: 2px 0; color: var(--muted); font-size: 14px; }
+.dg-tn-note { color: var(--faint); font-size: 12.5px; margin: 0 0 2px; }
+.dg-tn-row .c-title .dg-moon, .dg-tn-row .c-title .dg-recall { margin-right: 10px; vertical-align: -2px; }
+
+/* ---------------- Levels: each block's chance of being recalled today, as a small moon */
+.dg-row.blk { grid-template-columns: 86px minmax(0, 1fr) auto auto 72px; }
+.dg-row.blk .c-num { display: flex; align-items: center; justify-content: flex-end; gap: 7px; }
+.dg-recall { display: inline-flex; }
+.dg-recall .dg-moon .lit { fill: var(--muted); }
+
+
+/* in the list: a small grey moon, quiet as the row */
+.dg-moon .dark { fill: var(--line); }
+.dg-moon .lit { fill: var(--muted); }
+.dg-moon-cell { display: flex; }
+.dg-row.dream { grid-template-columns: 18px 112px minmax(0, 1fr); }
+/* the night page: deep blue paper, a few stars, the moon at the dream's phase above the date */
+.dg-night { --ink: #e6e3f2; --dim: #a5a3c4; max-width: 640px; margin: 0 auto; padding: 30px 38px 30px; border-radius: 4px; color: var(--ink);
+  background:
+    radial-gradient(1.2px 1.2px at 12% 9%, #fff9 50%, transparent 51%), radial-gradient(1px 1px at 31% 4%, #fff7 50%, transparent 51%),
+    radial-gradient(1.4px 1.4px at 58% 12%, #fffa 50%, transparent 51%), radial-gradient(1px 1px at 77% 6%, #fff6 50%, transparent 51%),
+    radial-gradient(1px 1px at 88% 15%, #fff8 50%, transparent 51%), radial-gradient(1.2px 1.2px at 44% 19%, #fff5 50%, transparent 51%),
+    radial-gradient(1px 1px at 6% 22%, #fff5 50%, transparent 51%), radial-gradient(1px 1px at 94% 26%, #fff4 50%, transparent 51%),
+    radial-gradient(120% 60% at 50% 0%, #2b2d5c 0%, transparent 70%),
+    linear-gradient(#1c1d3d, #141530 60%, #11122a);
+  box-shadow: 0 1px 2px #0002, 0 10px 30px #0000001f; }
+/* in dark mode, the night fills the Detail panel, in the first, darker indigo, and fades into the
+   app's black at the panel's own edges; the text keeps its column in the middle */
+body.dark .dg-night { --ink: #e6e3f2; --dim: #a5a3c4; border-radius: 0; box-shadow: none;
+  max-width: none; margin: -32px -26px -56px; min-height: calc(100vh - 150px);
+  padding: 64px max(72px, calc((100% - 564px) / 2)) 72px;
+  background:
+    linear-gradient(90deg, var(--bg), transparent 90px, transparent calc(100% - 90px), var(--bg)),
+    linear-gradient(var(--bg), transparent 90px, transparent calc(100% - 90px), var(--bg)),
+    radial-gradient(1.2px 1.2px at 22% 9%, #fff9 50%, transparent 51%), radial-gradient(1px 1px at 36% 5%, #fff7 50%, transparent 51%),
+    radial-gradient(1.4px 1.4px at 58% 12%, #fffa 50%, transparent 51%), radial-gradient(1px 1px at 72% 6%, #fff6 50%, transparent 51%),
+    radial-gradient(1px 1px at 81% 15%, #fff8 50%, transparent 51%), radial-gradient(1.2px 1.2px at 46% 19%, #fff5 50%, transparent 51%),
+    radial-gradient(1px 1px at 16% 22%, #fff5 50%, transparent 51%), radial-gradient(1px 1px at 86% 26%, #fff4 50%, transparent 51%),
+    radial-gradient(120% 60% at 50% 0%, #212247 0%, transparent 70%),
+    linear-gradient(#17182f, #151628 60%, #151525); }
+.dg-night-sky { display: flex; flex-direction: column; align-items: center; gap: 8px; margin: 4px 0 22px; }
+.dg-night .dg-moon { filter: drop-shadow(0 0 14px #f3e9c455); }
+.dg-night .dg-moon .dark { fill: #ffffff14; }
+.dg-night .dg-moon .lit { fill: #f3ecd2; }
+.dg-night-p { font: 12.5px var(--ui-font); color: var(--dim); letter-spacing: .02em; }
+.dg-night-p b { color: var(--ink); font-weight: 600; }
+.dg-night-date { font: italic 15px var(--serif); color: var(--dim); text-align: center; margin-bottom: 18px; }
+.dg-night .md-body.dg-side { color: var(--ink); max-width: none; }
+.dg-night-text { font-size: 17.5px; line-height: 1.65; }
+.dg-night-text p { margin: 0 0 16px; }
+.dg-night-src { margin-top: 26px; padding-top: 14px; border-top: 1px solid #ffffff1a; }
+.dg-night-h { font: 600 11.5px var(--ui-font); letter-spacing: .06em; text-transform: uppercase; color: var(--dim); margin-bottom: 8px; }
+.dg-night-src .md-body.dg-side { font: 12.5px/1.5 var(--ui-font); color: var(--dim); }
+.dg-night-src .md-body p { margin: 0 0 8px; }
+.dg-night-src .md-body h1 { display: none; }
+.dg-night-src .md-body h2, .dg-night-src .md-body h3 { font: 600 12.5px var(--ui-font); color: var(--ink); margin: 12px 0 4px; }
+.dg-night-src .md-body ul { display: flex; flex-wrap: wrap; gap: 2px 12px; list-style: none; padding: 0; margin: 0 0 6px; }
+.dg-night-src .md-body li { margin: 0; font: 11.5px var(--mono); }
+.dg-night-src .md-body li::marker { content: none; }
+.dg-night .dg-leaves { border-top-color: #ffffff1a; }
+.dg-night .dg-leaf:hover { background: #ffffff12; }
+.dg-night .dg-leaf small { color: var(--dim); font-size: 13px; }

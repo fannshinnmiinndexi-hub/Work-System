@@ -1,0 +1,151 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Form practice</title>
+<!-- MiniBrowser's saved emails, passwords and cards, tried by hand in the preview. Every value
+     here is made up: the card numbers are the well-known test numbers, and nothing is sent anywhere
+     but this page's own little server, which only answers "Thanks". -->
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; max-width: 760px; margin: 32px auto; padding: 0 20px; color: #222; }
+  h1 { font-size: 22px; } h2 { font-size: 16px; margin: 0 0 4px; } p.how { color: #666; margin: 0 0 10px; font-size: 13px; }
+  section { border: 1px solid #ddd; border-radius: 8px; padding: 16px 18px; margin: 16px 0; }
+  label { display: block; margin: 6px 0; } input, select { font: inherit; padding: 4px 6px; margin-left: 6px; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; } .done { color: #2a7d3a; }
+  @media (prefers-color-scheme: dark) { body { background: #1e1e1e; color: #ddd; } section { border-color: #3a3a38; } p.how { color: #999; } }
+</style>
+<h1>Form practice</h1>
+<p>Use the test values to submit each form. To fill saved values, focus a matching field or click the key in the address bar. Manage saved entries under <b>…</b> › <b>Passwords, emails, cards and addresses</b>.</p>
+<p id="matching-cards-link"><a href="/matching-cards">Try two cards with the same last four digits</a></p>
+
+<section>
+  <h2>1. A newsletter: an email alone</h2>
+  <p class="how">Send: “Save email?”. Then here, or in 2 or 5, the key button fills it.</p>
+  <form action="/thanks" method="post" data-test='{"email":"fangxin.test@example.com"}'>
+    <label>Email <input name="email" type="email"></label>
+    <div class="row"><button type="button" class="fill">Test values</button><button>Join</button></div>
+  </form>
+</section>
+
+<section>
+  <h2>2. Sign in: an email and a password</h2>
+  <p class="how">Send: “Save password?” (the email is the username). Back here, the key button fills both.</p>
+  <form action="/thanks" method="post" data-test='{"user":"fangxin.test@example.com","password":"practice-password-1"}'>
+    <label>Email <input name="user" type="email" autocomplete="username"></label>
+    <label>Password <input name="password" type="password" autocomplete="current-password"></label>
+    <div class="row"><button type="button" class="fill">Test values</button><button>Sign in</button></div>
+  </form>
+</section>
+
+<section>
+  <h2>3. Sign up: a new password</h2>
+  <p class="how">Send: no prompt (a new password is not a sign-in yet), as before.</p>
+  <form action="/thanks" method="post" data-test='{"user":"new.test@example.com","password":"practice-password-2"}'>
+    <label>Email <input name="user" type="email" autocomplete="username"></label>
+    <label>New password <input name="password" type="password" autocomplete="new-password"></label>
+    <div class="row"><button type="button" class="fill">Test values</button><button>Sign up</button></div>
+  </form>
+</section>
+
+<section>
+  <h2>4. Checkout, as most shops mark it</h2>
+  <p class="how">Send: “Save card?” with •••• 4242 · 03/28. The security code is never saved, and is not taken for a password.</p>
+  <form action="/thanks" method="post" data-test='{"n":"4242 4242 4242 4242","h":"Fangxin Test","e":"03/28","c":"123"}'>
+    <label>Card number <input name="n" autocomplete="cc-number" inputmode="numeric"></label>
+    <label>Name on card <input name="h" autocomplete="cc-name"></label>
+    <label>Expiry (MM/YY) <input name="e" autocomplete="cc-exp" size="6"></label>
+    <label>Security code <input name="c" type="password" autocomplete="cc-csc" size="4"></label>
+    <div class="row"><button type="button" class="fill">Test values</button><button>Pay</button></div>
+  </form>
+</section>
+
+<section>
+  <h2>5. Checkout, by field names only, with month and year lists</h2>
+  <p class="how">Send: “Save card?” with •••• 4444. Back here, the key button offers both cards and the email; a card fills the number, name, month and year, never the code.</p>
+  <form action="/thanks" method="post" data-test='{"cardnumber":"5555 5555 5555 4444","cardholder":"Fangxin Test","exp-month":"11","exp-year":"2030","cvv":"321","email":"fangxin.test@example.com"}'>
+    <label>Email for the receipt <input name="email" type="text"></label>
+    <label>Card number <input name="cardnumber"></label>
+    <label>Card holder <input name="cardholder"></label>
+    <label>Expiry <select name="exp-month"><option value="">MM</option>
+      <option>01</option><option>02</option><option>03</option><option>04</option><option>05</option><option>06</option>
+      <option>07</option><option>08</option><option>09</option><option>10</option><option>11</option><option>12</option></select>
+      <select name="exp-year"><option value="">YYYY</option><option>2026</option><option>2027</option><option>2028</option><option>2029</option><option>2030</option></select></label>
+    <label>CVV <input name="cvv" type="password" size="4"></label>
+    <div class="row"><button type="button" class="fill">Test values</button><button>Pay</button></div>
+  </form>
+</section>
+
+<section>
+  <h2>6. A page that stays: the form is sent without leaving</h2>
+  <p class="how">Send: the prompt comes up while the page stays, as on many shop pages.</p>
+  <form class="stay" data-test='{"n":"4000 0566 5566 5556","e":"09/29"}'>
+    <label>Card number <input name="n" autocomplete="cc-number"></label>
+    <label>Expiry <input name="e" autocomplete="cc-exp" size="6"></label>
+    <div class="row"><button type="button" class="fill">Test values</button><button>Pay</button></div>
+    <p class="done" hidden>Paid (pretend).</p>
+  </form>
+</section>
+
+<section>
+  <h2>7. Not a card: a wrong number</h2>
+  <p class="how">Send: no prompt. 4242 4242 4242 4241 fails the card check.</p>
+  <form action="/thanks" method="post" data-test='{"n":"4242 4242 4242 4241","e":"03/28"}'>
+    <label>Card number <input name="n" autocomplete="cc-number"></label>
+    <label>Expiry <input name="e" autocomplete="cc-exp" size="6"></label>
+    <div class="row"><button type="button" class="fill">Test values</button><button>Pay</button></div>
+  </form>
+</section>
+
+<section>
+  <h2>8. Checkout with a billing and a shipping address</h2>
+  <p class="how">Send: “Save card?”, then “Save address?” for the billing address only (the shipping one is left alone). Back here, click into a billing field: the list comes up; the address fills the billing fields.</p>
+  <form action="/thanks" method="post" data-test='{"m":"fangxin.test@example.com","n":"3782 822463 10005","e":"08/29","c":"4321","sl1":"9 Ship Street","sc":"Berlin","bn":"Fangxin Test","bl1":"1 Sea Road","bl2":"Flat 3","bc":"Qingdao","br":"Shandong","bp":"266000","bk":"CN","bt":"+86 100 0000 0000"}'>
+    <label>Email <input name="m" type="email"></label>
+    <label>Card number <input name="n" autocomplete="cc-number"></label>
+    <label>Expiry <input name="e" autocomplete="cc-exp" size="6"></label>
+    <label>Security code <input name="c" type="password" autocomplete="cc-csc" size="4"></label>
+    <b>Shipping</b>
+    <label>Address <input name="sl1" autocomplete="shipping address-line1"></label>
+    <label>City <input name="sc" autocomplete="shipping address-level2"></label>
+    <b>Billing</b>
+    <label>Full name <input name="bn" autocomplete="billing name"></label>
+    <label>Address line 1 <input name="bl1" autocomplete="billing address-line1"></label>
+    <label>Address line 2 <input name="bl2" autocomplete="billing address-line2"></label>
+    <label>City <input name="bc" autocomplete="billing address-level2"></label>
+    <label>State or province <input name="br" autocomplete="billing address-level1"></label>
+    <label>Postal code <input name="bp" autocomplete="billing postal-code"></label>
+    <label>Country <select name="bk" autocomplete="billing country-name"><option value=""></option><option value="CN">China</option><option value="DE">Germany</option><option value="GB">United Kingdom</option></select></label>
+    <label>Phone <input name="bt" autocomplete="billing tel"></label>
+    <div class="row"><button type="button" class="fill">Test values</button><button>Pay</button></div>
+  </form>
+</section>
+
+<section id="matching-cards">
+  <h2>Two cards with matching details</h2>
+  <p class="how">Load and submit Test card A, then choose Save. Repeat for Test card B. Both have the same name, expiry, and last four digits. Reload this page, then click the number field below and try each saved card. The full numbers should differ, and the security code should stay blank.</p>
+  <form class="stay">
+    <label>Card number <input name="n" autocomplete="cc-number" inputmode="numeric"></label>
+    <label>Name on card <input name="h" autocomplete="cc-name"></label>
+    <label>Expiry <input name="e" autocomplete="cc-exp" size="6"></label>
+    <label>Security code <input name="c" type="password" autocomplete="cc-csc" size="4"></label>
+    <div class="row">
+      <button type="button" class="fill" data-test='{"n":"4242 4242 4242 4242","h":"Preview Card Test","e":"12/31","c":"123"}'>Test card A</button>
+      <button type="button" class="fill" data-test='{"n":"4000 0000 0002 4242","h":"Preview Card Test","e":"12/31","c":"456"}'>Test card B</button>
+      <button>Pay</button>
+    </div>
+    <p class="done" hidden>Paid (pretend).</p>
+  </form>
+  <p><a href="/">Back to form practice</a></p>
+</section>
+
+<script>
+  // MiniBrowser fills the first matching card form on a page. Give this test its own page.
+  if (location.pathname === '/matching-cards') {
+    document.querySelectorAll('section:not(#matching-cards), #matching-cards-link').forEach(el => el.remove());
+  } else document.querySelector('#matching-cards').remove();
+  for (const form of document.forms) {
+    for (const button of form.querySelectorAll('.fill')) button.onclick = () => {
+      const values = JSON.parse(button.dataset.test || form.dataset.test);
+      for (const [name, value] of Object.entries(values)) form.elements[name].value = value;
+    };
+    if (form.classList.contains('stay')) form.onsubmit = e => { e.preventDefault(); form.querySelector('.done').hidden = false; };
+  }
+</script>

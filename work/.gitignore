@@ -1,0 +1,9 @@
+node_modules/
+dist-renderer/
+release/
+.builder-cache/
+.npm-cache/
+.build-temp/
+*.log
+scratchpad/
+.claude/settings.local.json
