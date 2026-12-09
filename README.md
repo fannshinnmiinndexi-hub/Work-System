@@ -9,6 +9,8 @@
 
 <h1 align="center">Work System</h1>
 
+<p align="center">English | <a href="README.zh.md">中文</a></p>
+
 <p align="center">
   <b>A Windows workstation built around Claude Code.</b><br>
   Files, terminals and a browser side by side. A chat view for Claude Code that also goes on your phone.<br>
