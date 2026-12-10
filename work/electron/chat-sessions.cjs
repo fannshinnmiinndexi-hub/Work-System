@@ -64,7 +64,8 @@ function describe(file, size) {
         try { const o = JSON.parse(line); if (typeof o.agentName === 'string') name = o.agentName.trim() || name; } catch {}
       } else if (line.includes('"type":"summary"')) {
         try { const o = JSON.parse(line); if (typeof o.summary === 'string') summary = o.summary; } catch {}
-      } else if (head && first.length < 4 && line.includes('"type":"user"') && !line.includes('"isMeta":true') && !line.includes('"isSidechain":true')) {
+      } else if (head && first.length < 4 && line.includes('"type":"user"') && !line.includes('"isMeta":true') && !line.includes('"isSidechain":true')
+        && !/"origin":\{"kind":"(?:peer|coordinator)"/.test(line)) { // another agent's message isn't hers
         try {
           const c = JSON.parse(line).message?.content;
           if (Array.isArray(c) && c.some((b) => b?.type === 'tool_result')) continue;
@@ -182,10 +183,15 @@ function createChatSessions({ home }) {
     const projects = path.join(config(account), 'projects');
     let folders = [];
     try { folders = fs.readdirSync(projects); } catch {}
+    // A session that wrote no transcript is this profile's too when Claude Code kept its environment
+    // here (session-env/<id>): Chat's /usage reading (no message sent), one just started. Her report
+    // (2026-12-10, "the usage meter isn't refreshing"): the newest readings came from such sessions and
+    // were skipped, so the meter stayed on an older one.
+    const envs = path.join(config(account), 'session-env');
     const mine = new Map();
     const ours = (s) => {
       if (typeof s !== 'string' || !/^[\w-]{8,}$/.test(s)) return false;
-      if (!mine.has(s)) mine.set(s, folders.some((d) => fs.existsSync(path.join(projects, d, s + '.jsonl'))));
+      if (!mine.has(s)) mine.set(s, fs.existsSync(path.join(envs, s)) || folders.some((d) => fs.existsSync(path.join(projects, d, s + '.jsonl'))));
       return mine.get(s);
     };
     let best = null;

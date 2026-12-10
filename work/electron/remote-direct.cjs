@@ -5,8 +5,9 @@
 // the renderer, so the connections run in one hidden, sandboxed helper window
 // (remote-direct.html), created on first use and closed when no link needs it.
 //
-// open({ role, iceServers, onSignal, onOpen, onMessage, onClose }) returns
+// open({ role, iceServers, maxFrame, onSignal, onOpen, onMessage, onClose }) returns
 // { signal(data), send(frame), close() }. role is 'offer' (the client) or 'answer' (the host).
+// Work Chat Android's line uses it too (phone.cjs), the phone making the offer.
 const path = require('node:path');
 const { BrowserWindow, ipcMain } = require('electron');
 
@@ -66,10 +67,10 @@ function createDirect() {
   ipcMain.on('direct:event', listener);
 
   return {
-    open({ role, iceServers, onSignal, onOpen, onMessage, onClose }) {
+    open({ role, iceServers, maxFrame, onSignal, onOpen, onMessage, onClose }) {
       const id = ++next;
       links.set(id, { onSignal, onOpen, onMessage, onClose });
-      command({ type: 'create', id, role, iceServers });
+      command({ type: 'create', id, role, iceServers, maxFrame });
       return {
         signal: data => { if (links.has(id)) command({ type: 'signal', id, data }); },
         send: frame => {

@@ -116,7 +116,9 @@ function commandFor(c, cat, preset) {
   return (env.length ? env.join(', ') + '\n' : '') + parts.join(' ');
 }
 
-export async function openClaudeManager(app, launchTab) {
+// launchTab(config): Launch, in a new terminal tab. launchUI(config): Launch in UI, a new Work Chat
+// conversation with these ticks (her ask, 2026-12-10). Either may be missing; both show as buttons.
+export async function openClaudeManager(app, launchTab, launchUI = null) {
   const api = window.cw?.claudeManager;
   const report = e => app.toast(String(e.message || e).replace(/^Error invoking remote method '[^']+': Error: /, ''));
   let data = null;
@@ -465,11 +467,11 @@ export async function openClaudeManager(app, launchTab) {
     paint();
   }
 
-  async function launch(e) {
+  async function launch(e, how = launchTab) {
     if (api?.launch) {
       const button = e.currentTarget;
       button.disabled = true;
-      try { await launchTab(config()); done(); }
+      try { await how(config()); done(); }
       catch (error) { report(error); }
       finally { button.disabled = false; }
       return;
@@ -490,7 +492,10 @@ export async function openClaudeManager(app, launchTab) {
         h('button.btn', { type: 'button', onclick: createCommand, disabled: readOnly }, 'Create command…'),
         h('span.ccm-spacer'),
         h('button.btn', { type: 'button', onclick: done }, 'Cancel'),
-        h('button.btn.primary', { type: 'button', onclick: launch }, 'Launch'))));
+        launchUI ? h('button.btn' + (launchTab ? '' : '.primary'), { type: 'button', onclick: (e) => launch(e, launchUI),
+          title: 'A new Work Chat conversation with these tools' }, 'Launch in UI') : null,
+        launchTab ? h('button.btn.primary', { type: 'button', onclick: (e) => launch(e, launchTab),
+          title: 'Claude Code in a new terminal tab' }, launchUI ? 'Launch in terminal' : 'Launch') : null)));
   overlay.addEventListener('mousedown', (e) => { if (e.target === overlay) done(); });
   document.addEventListener('keydown', key, true);
   document.body.append(overlay);

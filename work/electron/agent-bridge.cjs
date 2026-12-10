@@ -154,6 +154,21 @@ function startAgentBridge({ workData, fixture, scripts, windows, terminals, serv
       if (!['open', 'close', 'toggle'].includes(op)) throw new Error('action must be open, close or toggle.');
       return record.win.webContents.executeJavaScript(`window.__app.agentPanel(${JSON.stringify(name)}, ${JSON.stringify(op)})`);
     }
+    // A file or folder shown in Files, and Work's terminal panel used where she sees it (main.js agentOpen, agentTerminal).
+    if (command.action === 'open-file') {
+      if (typeof command.path !== 'string' || !command.path.trim() || command.path.length > 2000) throw new Error('path must be a file or folder.');
+      const line = Number.isSafeInteger(command.line) && command.line > 0 ? command.line : null;
+      return record.win.webContents.executeJavaScript(`window.__app.agentOpen(${JSON.stringify(command.path)}, ${JSON.stringify(line)})`);
+    }
+    if (command.action === 'terminal') {
+      const op = String(command.op || 'list');
+      if (!['list', 'new', 'run', 'read', 'close'].includes(op)) throw new Error('action must be list, new, run, read or close.');
+      if (op === 'run' && (typeof command.command !== 'string' || !command.command.trim())) throw new Error('run needs a command.');
+      if (typeof command.command === 'string' && (command.command.length > 8000 || /[\r\n]/.test(command.command.trim()))) throw new Error('command must be one line.');
+      const opts = { op, tab: Number.isSafeInteger(command.tab) ? command.tab : null, command: typeof command.command === 'string' ? command.command.trim() : '',
+        wait: Math.max(0, Math.min(120, Number(command.wait) || 10)), lines: Math.max(1, Math.min(400, Number.isSafeInteger(command.lines) ? command.lines : 60)) };
+      return record.win.webContents.executeJavaScript(`window.__app.agentTerminal(${JSON.stringify(opts)})`);
+    }
     if (command.action === 'tabs') return tabs(record, command);
     if (command.expect != null) pageAgent.validateWait(command.expect);
     const page = await pageFor(record, command.action === 'navigate' && !['back', 'forward'].includes(command.url));

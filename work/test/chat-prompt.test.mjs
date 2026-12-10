@@ -186,3 +186,23 @@ test('the to-do list of the turn going on: TodoWrite, or the task tools', () => 
   tasks.push({ kind: 'tool', name: 'TaskUpdate', input: { taskId: '1', status: 'completed' } }, { kind: 'tool', name: 'TaskUpdate', input: { taskId: '2', status: 'deleted' } });
   assert.deepEqual(todoList(tasks), [{ text: 'Write the parser', status: 'completed' }]);
 });
+
+// Claude Code asks before resuming an old, long conversation (seen on her phone, 2026-12-10, at 119
+// columns). Chat shows it as a card, and its start-up wait doesn't count the time it's up (chat.js waitForPrompt).
+test('"Resume this conversation?" at start-up is a question with its two options', () => {
+  const q = parsePrompt([
+    '✻ Baked for 22s · done Wednesday 12:55 PM',
+    '─'.repeat(119),
+    '  Resume this conversation?',
+    '',
+    '  This conversation has been inactive for 1d 0h 52m and is 288.9k tokens long. Resuming it will use about 5% of your',
+    '  5-hour usage limit.',
+    '',
+    '  ❯ 1. Resume',
+    '    2. Start a new conversation  Claude can look this one up if you refer to it later',
+    '',
+    '  enter to confirm · esc to resume',
+  ], 119);
+  assert.match(q.question, /inactive for 1d 0h 52m .* about 5% of your 5-hour usage limit\.$/);
+  assert.deepEqual(q.options.map((o) => [o.n, o.label.split('  ')[0], o.on]), [[1, 'Resume', true], [2, 'Start a new conversation', false]]);
+});

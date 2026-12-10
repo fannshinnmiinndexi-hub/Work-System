@@ -53,7 +53,7 @@ async function run() {
     assert.equal(await row('added-19.txt').count(), 1);
 
     // A closed branch needs no tree I/O. It is still in the filename filter after the change.
-    const filter = work.getByPlaceholder('Filter, or ? to search in files');
+    const filter = work.getByPlaceholder('Filter, ? to search in files, or a full path');
     await filter.fill('not an existing file');
     await work.getByText('No matching files').waitFor();
     await filter.fill('');

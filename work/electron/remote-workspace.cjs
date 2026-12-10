@@ -306,6 +306,9 @@ function createRemoteWorkspace({ routes, workData, sameDir, run, terminals, lock
     // Answered on this PC even while it controls another (its own browser panel).
     localInRemote: name => LOCAL_IN_REMOTE.has(name),
     call: (record, name, args) => backend().call(record, name, ...args),
+    // Work Chat Android's direct link goes by this PC's Connection settings, as a host's does
+    // (phone.cjs): its STUN servers, or null when it takes no direct links.
+    phoneDirect: () => { const s = (service || store()).settings(); return s.connection === 'direct' ? s.stun : null; },
     startServer,
     method(record, name, args) {
       if (Object.hasOwn(TALK, name) && record?.remoteEnabled && !record.closing) return TALK[name](record, ...args);

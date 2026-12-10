@@ -2,6 +2,7 @@ import { renderMarkdown as mdToHtml, spreadLines, showSourceLines } from '../md.
 import DOMPurify from 'dompurify';
 import { h, icon, iconButton, popupMenu } from '../icons.js';
 import { middleClose } from '../tab-close.js';
+import { resolvePath } from '../chat/paths.js';
 
 const isMd = (p) => /\.(md|markdown|mdx)$/i.test(p);
 const isImg = (p) => /\.(png|jpe?g|gif|webp|svg|bmp|ico)$/i.test(p);
@@ -65,7 +66,7 @@ export class FilesPanel {
   }
 
   buildBody() {
-    this.filter = h('input.filter-input', { placeholder: 'Filter, or ? to search in files', spellcheck: 'false' });
+    this.filter = h('input.filter-input', { placeholder: 'Filter, ? to search in files, or a full path', spellcheck: 'false' });
     this.filter.addEventListener('input', () => this.onFilter());
     this.filter.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') { this.filter.value = ''; this.onFilter(); }
@@ -830,6 +831,10 @@ export class FilesPanel {
   }
 
   async onFilter() {
+    // A whole path in quotes, as Explorer's Copy as path gives it: the quotes go, in the box too, after
+    // "?" as well (her ask, 2026-12-10: "E:\…\x.png" becomes E:\…\x.png).
+    const quoted = this.filter.value.match(/^(\?\s*)?\s*(["'])((?:[A-Za-z]:[\\/]|\\\\|~[\\/])[^"']*)\2(:\d+(?::\d+)?)?\s*$/);
+    if (quoted) this.filter.value = (quoted[1] || '') + quoted[3] + (quoted[4] || '');
     const q = this.filter.value;
     if (!this.root) return;
     if (!q) return this.refreshTree();
@@ -856,6 +861,20 @@ export class FilesPanel {
       }, 250);
       return;
     }
+    // A whole path (her ask, 2026-12-10: "use an absolute path to open the file or folder directly"):
+    // C:\…, \\server\…, ~\…, maybe in quotes (Explorer's Copy as path), maybe with :line. One row; Enter opens it.
+    const whole = /^\s*["']?(?:[A-Za-z]:[\\/]|\\\\|~[\\/])/.test(q) ? resolvePath(q.trim(), this.root, this.app.info?.home) : null;
+    if (whole) {
+      const kind = (await window.cw.fs.kinds([whole.path]).catch(() => [null]))?.[0];
+      if (token !== this._ft) return;
+      if (!kind) { this.treeEl.replaceChildren(h('div.tree-hint', { text: 'No file or folder there' })); return; }
+      const name = whole.path.split(/[\\/]/).filter(Boolean).pop() || whole.path;
+      const row = h('div.tree-row.path-hit', { title: whole.path }, h('span.chev-gap'), icon(kind === 'dir' ? 'folder' : fileIcon(name), 16),
+        h('span.tree-name', { text: name }), h('span.tree-dir', { text: whole.path.slice(0, whole.path.length - name.length).replace(/[\\/]$/, '') }));
+      row.addEventListener('click', () => this.openWhole(whole, kind));
+      this.treeEl.replaceChildren(row, h('div.tree-hint', { text: kind === 'dir' ? 'Enter opens this folder' : 'Enter opens this file' }));
+      return;
+    }
     if (!this.allFiles) {
       const files = await window.cw.fs.listAll(this.root);
       if (token !== this._ft) return;
@@ -872,6 +891,24 @@ export class FilesPanel {
       frag.append(this.row({ name, path: this.join(this.root, rel), dir: false }, 0, false, dirPart ? h('span.tree-dir', { text: dirPart }) : null));
     }
     this.treeEl.replaceChildren(frag);
+  }
+
+  // A whole path from the filter box: a file opens (at its line); a folder in this window's folder
+  // opens in the tree, another folder in its own window (as Open folder does).
+  async openWhole({ path, line }, kind) {
+    const root = this.root || '';
+    const low = (p) => p.toLowerCase().replace(/[\\/]+$/, '');
+    const inside = root && (low(path) === low(root) || low(path).startsWith(low(root) + this.sep));
+    if (kind === 'dir' && !inside) return window.cw.app.openWindow(path);
+    const p = inside ? root + path.slice(root.length) : path; // the tree's own spelling
+    this.filter.value = '';
+    await this.refreshTree();
+    if (kind === 'dir') {
+      if (low(p) !== low(root)) { this.expanded.add(p); await this.revealInTree(p); }
+      return;
+    }
+    await this.openFile(p, line);
+    if (inside) this.revealInTree(p);
   }
 
   // ---------- tabs / editor ----------

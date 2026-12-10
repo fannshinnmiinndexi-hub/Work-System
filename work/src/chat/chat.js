@@ -27,6 +27,7 @@ import { CONTEXT, contextWindow, contextReport, reportWindow,fastBlocked, spinne
   rewindList as readRewindList, rewindOptions as readRewindOptions, isPrompt, promptKey, sameKey, promptText, cleanText,
   greeting, listTitle, blocks, INTERRUPTED } from './screens.js';
 import { chime } from './chime.js';
+import { linkPaths, resolvePath, protectPaths, BROWSER_FILE } from './paths.js';
 import './chat.css';
 import './phone.css';
 
@@ -126,7 +127,7 @@ const replyCache = new Map();
 function replyHtml(text) {
   let html = replyCache.get(text);
   if (html === undefined) {
-    html = DOMPurify.sanitize(renderMarkdown(text, { breaks: true }));
+    html = linkPaths(DOMPurify.sanitize(renderMarkdown(protectPaths(text), { breaks: true })));
     if (replyCache.size >= 600) replyCache.delete(replyCache.keys().next().value);
   } else replyCache.delete(text); // most recently used goes last
   replyCache.set(text, html);
@@ -331,7 +332,8 @@ export class ChatView {
     // which stays so (opened by the view, Transcript view: only a close is kept).
     for (const [turns, of] of [[this.turns, () => this.current], [this.aside.turns, () => this.shownAside()]]) {
       turns.addEventListener('mousedown', (e) => { if (e.button === 0) { this.selecting = true; this.hideSelBar(); } });
-      turns.addEventListener('click', (e) => this.onClick(e));
+      turns.addEventListener('click', (e) => this.onClick(e, of()));
+      turns.addEventListener('contextmenu', (e) => { const a = e.target.closest('a.chat-path'); if (a) { e.preventDefault(); this.pathMenu(a, { x: e.clientX, y: e.clientY }, of()); } });
       turns.addEventListener('toggle', (e) => {
         const k = e.target.dataset?.key, S = of();
         if (!k || !S) return;
@@ -923,13 +925,16 @@ export class ChatView {
   // what's picked there; modes saved there show in the mode lists next time.
   openManager() {
     this.modes = null;
-    openClaudeManager(this.app, (config) => {
-      this.modes = null;
-      this.newConversation();
-      this.choice = { mode: '', model: '', effort: '', permission: '', config };
-      this.renderStatus();
-      this.app.toast('Your next message starts Claude Code with these tools.');
-    });
+    openClaudeManager(this.app, null, (config) => this.startWith(config));
+  }
+
+  // A new conversation whose first message starts Claude Code with the manager's ticks (its Launch in UI).
+  startWith(config) {
+    this.modes = null;
+    this.newConversation();
+    this.choice = { mode: '', model: '', effort: '', permission: '', config };
+    this.renderStatus();
+    this.app.toast('Your next message starts Claude Code with these tools.');
   }
 
   // Claude Code manager's modes: { catalog, presets }.
@@ -942,7 +947,8 @@ export class ChatView {
     const { catalog, presets } = await this.loadModes();
     const p = presets.find((x) => x.id === id) || presets.find((x) => x.id === this.settings.mode) || presets.find((x) => x.id === 'full') || presets[0];
     if (!p) throw new Error('No Claude Code mode to start.');
-    return { preset: p, config: presetConfig(p, catalog) };
+    // saved: the mode as it is, so a launch whose lists went stale starts it as the mode is now (claude-manager.cjs current).
+    return { preset: p, config: { ...presetConfig(p, catalog), saved: true } };
   }
 
   // ---------- zoom ----------
@@ -1540,6 +1546,15 @@ export class ChatView {
     this.renderStatus();
   }
 
+  // A reply ended: usage-meter writes its reading as Claude Code's status line updates after it, so the
+  // meter reads it a moment later, and again in case it came late (her report, 2026-12-10: "the sync is
+  // slow"; it read once a minute). Only the file usage-meter keeps: nothing is run.
+  usageAfterReply(S) {
+    if ((S.account || '') !== this.usageAccount()) return;
+    clearTimeout(this.usageSoon);
+    this.usageSoon = setTimeout(() => { this.refreshUsage(); this.usageSoon = setTimeout(() => this.refreshUsage(), 4000); }, 1500);
+  }
+
   // The profile whose plan usage shows: the conversation's own (her ask: a session's usage is its
   // profile's, whatever Settings picks), else, on the start page, the one new conversations start in.
   usageAccount() {
@@ -1644,6 +1659,22 @@ export class ChatView {
 
   isLive(S) { return !!S?.term && !S.term.exited && this.app.terminal.owns(S.term); }
 
+  // The PC's clock against this one's, on the phone and through Work Remote. A transcript's times are
+  // the PC's (Claude Code writes them there), and Chat compares them with its own: when she sent, when
+  // the turn started. Her report (2026-12-10): a reply done on the PC, "but on the phone it's still
+  // working". The PC's clock was 25 s behind the phone's, so a turn shorter than that never ended there
+  // (updateWorking), and Claude Code's status line kept its terminal from going quiet. Each read
+  // carries the PC's time (main.cjs chat:read); the read that came back fastest in the last minute
+  // gives the gap. skew: the PC's clock minus this one's (0 on the PC itself).
+  hostClock(now, t0, t1) {
+    if (!(this.phone || this.away) || typeof now !== 'number' || !Number.isFinite(now)) return;
+    const rtt = t1 - t0, c = this.clock;
+    if (!c || rtt <= c.rtt || t1 - c.at > 60e3) this.clock = { skew: now - (t0 + t1) / 2, rtt, at: t1 };
+  }
+  get skew() { return (this.phone || this.away) && this.clock ? this.clock.skew : 0; }
+  // A transcript time (the PC's clock) on this one's.
+  localTime(ts) { return Date.parse(ts || '') - this.skew; }
+
   titleOf(S) {
     if (S.sample) return S.t.title();
     if (S.forkTitle) return S.forkTitle; // Claude Code's copy carries the original's title
@@ -1739,7 +1770,9 @@ export class ChatView {
         for (let n = 0; n < 200; n++) {
           // A read that doesn't come back gives up, so the next one (or Resume) can try again.
           // On the phone a piece is larger (main.cjs PHONE_READ) and may come through a slow tunnel.
+          const t0 = Date.now();
           const r = await timed(window.cw.chat.read(S.id, S.offset, S.account), this.phone ? 30e3 : 10e3, 'Reading the conversation took too long.');
+          this.hostClock(r?.now, t0, Date.now());
           if (r.missing) { if (S.offset < 0) S.offset = 0; break; }
           S.started = true;
           // The file was replaced, or a fork's copy is here at last (until then Chat showed its own): read it from the start.
@@ -1766,7 +1799,7 @@ export class ChatView {
   // A message taken back with Stop (takeBack) that Claude Code's transcript only showed afterwards:
   // hidden as soon as it's read. Until her next message (post clears takenAt).
   dropTaken(S) {
-    const mine = blocks(S.t.entries).filter(isPrompt).find((b) => Date.parse(b.ts || '') >= S.takenAt - 2000);
+    const mine = blocks(S.t.entries).filter(isPrompt).find((b) => this.localTime(b.ts) >= S.takenAt - 2000);
     if (!mine) return false;
     S.hold = mine.uuid; S.t.rewindTo(mine.uuid); S.takenAt = 0;
     return true;
@@ -1780,7 +1813,7 @@ export class ChatView {
       const plain = (s) => s.replace(/\[Image #\d+\]/g, '').replace(/\s+/g, ' ').trim(); // Claude Code puts "[Image #1]" where an image went
       // New since it was sent: written after it (by the clock), or after the lines there were then
       // (mark). Through Work Remote the transcript's times are the host's clock, which can be behind this PC's.
-      const after = (u, i, o) => i >= (o.mark ?? Infinity) || Date.parse(u.ts) >= o.at - 2000;
+      const after = (u, i, o) => i >= (o.mark ?? Infinity) || this.localTime(u.ts) >= o.at - 2000;
       // An unknown command isn't written as hers, only Claude Code's "Unknown command: /x" (answers: x).
       const answered = (u, o) => u.answers && u.answers === slashOf(o.text)?.name;
       S.outbox = S.outbox.filter((o) => !entries.some((u, i) => after(u, i, o) && ((user(u) && (plain(u.text) === plain(o.text) || o.text.length > 400)) || answered(u, o))));
@@ -1926,6 +1959,7 @@ export class ChatView {
         if (S.working) this.updateTimer(S);
         if (S === this.current) this.renderTasks(S); // their times, and the ones that ended
         if (was && !S.working && !S.alert && S.awaiting) this.notify(S, 'reply');
+        if (was && !S.working && !S.probe) this.usageAfterReply(S);
         if (!S.working) this.flush(S); // the turn is over: a queued message goes
         if (S.usageDue && this.isFree(S) && !this.usageAsking) { S.usageDue = false; this.usageAt = now; this.refreshUsageLive(() => {}, S); } // once per start
         // No /context of Chat's own (her 2026-12-06 ask, as the app has it): the meter is the last
@@ -1947,8 +1981,8 @@ export class ChatView {
     const now = Date.now();
     const quiet = now - (S.term.lastData || 0);
     const last = S.t.entries.at(-1);
-    const open = last && (last.kind === 'user' || last.kind === 'paste' || (last.kind === 'tool' && !last.result));
-    const ended = S.sentAt && S.t.meta.turnEnd && Date.parse(S.t.meta.turnEnd) > S.sentAt;
+    const open = last && (last.kind === 'user' || last.kind === 'paste' || last.kind === 'peer' || (last.kind === 'tool' && !last.result));
+    const ended = S.sentAt && S.t.meta.turnEnd && this.localTime(S.t.meta.turnEnd) > S.sentAt;
     if (S.sentAt && (ended || (now - S.sentAt > 4000 && quiet > 3000))) S.sentAt = 0;
     S.working = !!S.sentAt || (open && quiet < 2500);
     if (S.alert === 'permission' || S.prompt) S.working = false;
@@ -2187,7 +2221,8 @@ export class ChatView {
   async resume(S) {
     if (this.isLive(S)) return this.showTerminal(S);
     const listed = this.list.find((x) => x.id === S.id);
-    if (listed && Date.now() - listed.mtime < 90e3 && !(S.endedHere && listed.mtime < S.endedHere + 10e3)) {
+    const mtime = listed ? listed.mtime - this.skew : 0; // the PC's file time, on this clock
+    if (listed && Date.now() - mtime < 90e3 && !(S.endedHere && mtime < S.endedHere + 10e3)) {
       const ok = await this.app.choose({ title: 'Resume here?', text: 'This conversation changed in the last minute or two, so it may still be open in another terminal. Resuming it here as well can mix the two.', buttons: ['Cancel', 'Resume'] });
       if (ok !== 1) return false;
     }
@@ -2320,12 +2355,18 @@ export class ChatView {
     // Something Chat can't show covers the box (watchCovered): nothing is typed into it. The message
     // goes back to the box (post) and the terminal shows.
     const covered = () => Object.assign(new Error('Claude Code is showing something in its terminal that Work Chat can’t show. Answer it there, then send again.'), { covered: true });
+    // The time Claude Code spends asking (a card: "Resume this conversation?" for an old, long one) is
+    // hers, not a slow start: it doesn't count toward the 90 s.
+    let asked = 0, last = start;
     for (;;) {
       if (!this.isLive(S) || S.term !== t) throw new Error('Claude Code stopped before the message was sent.');
       if (S.covered) throw covered();
       const quiet = Date.now() - (t.lastData || 0) > (idle ? 250 : 700);
       // Not while Claude Code asks something (its question would take the text).
       const asking = !!questionOn(t);
+      const now = Date.now();
+      if (asking) asked += now - last;
+      last = now;
       const ready = t.ptyId && t.term.modes.bracketedPasteMode && quiet && (idle || Date.now() - start > 600) && !asking;
       const box = term.findInput(t);
       if (ready && box) { S.boxSeen = true; return t; }
@@ -2334,7 +2375,7 @@ export class ChatView {
       const atEnd = t.term.buffer.active.viewportY === t.term.buffer.active.baseY; // scrolled up, the box is only out of view
       // A start that has drawn nothing yet (a slow first start) isn't covered: it waits, up to 90 s.
       if (quiet && !box && !asking && atEnd && ((S.boxSeen || idle) ? Date.now() - start > 1500 : t.lastData && Date.now() - start > 20e3)) { this.cover(S); throw covered(); }
-      if (Date.now() - start > 90e3) throw new Error('Claude Code took too long to start.');
+      if (Date.now() - start - asked > 90e3) throw new Error('Claude Code took too long to start.');
       await sleep(150);
     }
   }
@@ -2539,7 +2580,9 @@ export class ChatView {
       const known = [...T.background, ...T.terms].map((t) => t.ptyId).filter(Number.isSafeInteger);
       const launches = window.cw.phone.launches();
       const looking = this.lookingAt();
+      const t0 = Date.now();
       const r = await window.cw.phone.sync(known, looking);
+      this.hostClock(r?.now, t0, Date.now()); // before the first read: adoptChats takes the PC's times
       if (r.store) window.cw.phone.applyStore(r.store);
       this.pcLooking = Array.isArray(r.looking) ? r.looking : [];
       // What she looks at here: its notification goes.
@@ -2569,8 +2612,8 @@ export class ChatView {
   remoteChats() {
     return [...this.sessions.values()].filter((S) => !S.sample && !S.probe && S.term?.ptyId && this.app.terminal.owns(S.term)).map((S) => ({
       id: S.id, ptyId: S.term.ptyId, exited: !!S.term.exited, title: S.term.title, account: S.account || '', started: !!S.started,
-      aside: !!S.aside, parent: S.parent || null, since: S.since || 0, forkFrom: S.forkFrom || null, forkTitle: S.forkTitle || null,
-      mode: S.mode || '', config: S.config || null, cwd: S.cwd || null, permission: S.permission || '', startedAt: S.startedAt || 0 }));
+      aside: !!S.aside, parent: S.parent || null, since: S.since ? S.since + this.skew : 0, forkFrom: S.forkFrom || null, forkTitle: S.forkTitle || null,
+      mode: S.mode || '', config: S.config || null, cwd: S.cwd || null, permission: S.permission || '', startedAt: S.startedAt ? S.startedAt + this.skew : 0 })); // times on the host's clock
   }
 
   // What Chat shows (sent from the PC in control): the host follows it (follow), so whoever is at
@@ -2818,6 +2861,7 @@ export class ChatView {
     const T = this.app.terminal;
     const history = new Map(Array.isArray(output) ? output : []);
     const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const sized = {}; // ptyId -> [cols, rows]: the size given here to one started on the phone (phone-link.cjs launch)
     if (pruned) {
       for (const S of this.sessions.values()) if (S.term?.ptyId && T.owns(S.term) && !history.has(S.term.ptyId)) T.remove(S.term, false);
     }
@@ -2836,8 +2880,9 @@ export class ChatView {
       if (typeof c.permission === 'string') S.permission = c.permission;
       if (c.started) S.started = true;
       // When its Claude Code started, by the host's clock (its transcript's): runningTasks. Just launched: now.
-      S.startedAt = Number.isFinite(c.startedAt) && c.startedAt ? c.startedAt : Date.now();
-      if (Number.isFinite(c.since) && c.since) S.since = c.since;
+      // The other side's times come on its clock (the host's: remoteChats); kept on this one's.
+      S.startedAt = Number.isFinite(c.startedAt) && c.startedAt ? c.startedAt - this.skew : Date.now();
+      if (Number.isFinite(c.since) && c.since) S.since = c.since - this.skew;
       if (ID.test(String(c.forkFrom))) S.forkFrom = c.forkFrom;
       if (typeof c.forkTitle === 'string') S.forkTitle = c.forkTitle;
       S.quietUntil = Date.now() + 5000; // its screen comes with its history: a question there isn't news (readPrompt)
@@ -2848,7 +2893,10 @@ export class ChatView {
       // from now on (as a panel mirror does), so Chat reads its screen right. The PC in control only:
       // a controlled host doesn't resize.
       // One started on the phone (c.phone) also draws at this PC's size: the phone follows the PC's (pty:size).
-      if ((this.away || (c.phone && !this.phone)) && tab.ptyId && !tab.exited && tab.term.cols > 1) window.cw.pty.resize(tab.ptyId, tab.term.cols, tab.term.rows);
+      if ((this.away || (c.phone && !this.phone)) && tab.ptyId && !tab.exited && tab.term.cols > 1) {
+        window.cw.pty.resize(tab.ptyId, tab.term.cols, tab.term.rows);
+        sized[tab.ptyId] = [tab.term.cols, tab.term.rows];
+      }
       // A side chat: under its conversation, minimized (its pill brings it back), and off the list.
       if (P) {
         if (!P.asides.includes(P.asideTab)) { P.asideTab = S; P.asideMin = true; }
@@ -2858,6 +2906,7 @@ export class ChatView {
     }
     this.renderSide();
     if (this.current) this.redraw(this.current);
+    return sized;
   }
 
   // A mirrored conversation's Claude Code exited and she pressed Enter: it starts again, on the host
@@ -2877,7 +2926,7 @@ export class ChatView {
   // (remote-workspace.cjs: adoptChat): main reads only the launch's own fields.
   launchInfo(S) {
     if (!this.away && !this.phone) return undefined; // through Work Remote, or from the phone (phone-link.cjs)
-    return { title: S.aside ? 'Side chat' : 'Claude', aside: !!S.aside, probe: !!S.probe, parent: S.parent || null, mode: S.mode || '', since: S.since || 0, forkTitle: S.forkTitle || null };
+    return { title: S.aside ? 'Side chat' : 'Claude', aside: !!S.aside, probe: !!S.probe, parent: S.parent || null, mode: S.mode || '', since: S.since ? S.since + this.skew : 0, forkTitle: S.forkTitle || null };
   }
 
   // On the PC in control, as a session starts: this PC's own conversations step aside (their
@@ -3032,7 +3081,7 @@ export class ChatView {
       body = JSON.stringify(b, (k, v) => (typeof v === 'string' && v.length > 4000 ? `${v.length}:${v.slice(0, 600)}…${v.slice(-600)}` : v));
     } catch { return null; }
     const ids = b.type === 'tools' ? b.tools.map((t) => t.id) : [];
-    const keys = b.type === 'tools' ? ['g:' + ids[0], ...ids.map((id) => 't:' + id)] : b.type === 'thinking' ? [`th:${b.ts}:${b.text.length}`] : [];
+    const keys = b.type === 'tools' ? ['g:' + ids[0], ...ids.map((id) => 't:' + id)] : b.type === 'thinking' ? [`th:${b.ts}:${b.text.length}`] : b.type === 'peer' ? [`pe:${b.ts}:${b.text.length}`] : [];
     return [b.type, last ? 'L' : '', next?.uuid || '', this.settings.view, S.sample ? 's' : '',
       ids.map((id) => (running.has(id) ? 'r' : '') + (this.fullOut?.has(id) ? 'f' : '')).join(','),
       keys.map((k) => (this.isOpen(S, k) ? 'o' : '')).join(','), body].join('|');
@@ -3042,7 +3091,7 @@ export class ChatView {
   refreshTimes(box) {
     const now = Date.now();
     for (const el of box.querySelectorAll('.chat-time[data-ts]')) {
-      const text = ago(el.dataset.ts, now);
+      const text = ago(el.dataset.ts, now + this.skew);
       if (el.textContent !== text) el.textContent = text;
     }
   }
@@ -3093,7 +3142,7 @@ export class ChatView {
   // A block's key, its parts, and whether it comes in without fading: her message sent from Chat
   // this turn, which already faded in as "Sending…" (renderTail) and only moves into the transcript.
   blockFx(S, b, i) {
-    if (b.type === 'user') return { key: 'u:' + (b.uuid || i), quiet: !!S.turnAt && Date.parse(b.ts || '') >= S.turnAt - 2000 };
+    if (b.type === 'user') return { key: 'u:' + (b.uuid || i), quiet: !!S.turnAt && this.localTime(b.ts) >= S.turnAt - 2000 };
     return { key: `${i}:${b.type}`, parts: b.type === 'agent' ? b.texts.length : b.type === 'tools' ? b.tools.length : 1 };
   }
 
@@ -3197,7 +3246,7 @@ export class ChatView {
     if (E.slice(from).some((e) => e.kind === 'tool' && !e.result)) sp.mode = 'tool-use';
     // Retrying a failed request (transcript api_error), until anything newer comes: what Claude Code says.
     const r = S.t.meta.retry;
-    sp.retry = r && S.turnAt && Date.parse(r.ts) >= S.turnAt - 1000 && !(E.at(-1)?.ts > r.ts) ? r.text : null;
+    sp.retry = r && S.turnAt && this.localTime(r.ts) >= S.turnAt - 1000 && !(E.at(-1)?.ts > r.ts) ? r.text : null;
     return sp.retry || sp.word || 'Working…';
   }
 
@@ -3438,6 +3487,15 @@ export class ChatView {
         h('summary.chat-fold', null, h('span', { text: 'Thought' }), icon('chevron-right', 14, 1.8)),
         h('div.chat-think-text', { text: b.text }));
     }
+    // Another agent's message to Claude (a subagent's report, another session's): folded, not hers.
+    if (b.type === 'peer') {
+      const key = `pe:${b.ts}:${b.text.length}`;
+      const el = h('details.chat-think.chat-peer', { 'data-key': key, open: this.isOpen(S, key) },
+        h('summary.chat-fold', null, h('span', { text: b.label || 'Message from an agent' }), icon('chevron-right', 14, 1.8)),
+        this.codeCopies(h('div.chat-md.chat-peer-text', { html: replyHtml(b.text) })));
+      this.checkPaths(el, S);
+      return el;
+    }
     // Claude Code's error in place of a reply (a hit limit, a lost connection): said, not dropped.
     if (b.type === 'error') return h('div.chat-error', { role: 'status' }, icon('warn', 15, 2), h('span', { text: b.text }));
     return h('div.chat-note', { text: b.text });
@@ -3452,7 +3510,7 @@ export class ChatView {
     if (parts.length) wrap.append(h('div.chat-bubble', null, parts.map((p) => this.userPart(p))));
     const copy = parts.map((p) => (p.kind === 'user' ? cleanText(p.text) : p.text)).join('\n\n');
     const turnable = !sending && S && b.uuid && isPrompt(b);
-    wrap.append(h('div.chat-meta', null, h('span.chat-time', { text: sending ? 'Sending…' : ago(b.ts), title: new Date(b.ts).toLocaleString(), ...(sending ? {} : { 'data-ts': b.ts }) }),
+    wrap.append(h('div.chat-meta', null, h('span.chat-time', { text: sending ? 'Sending…' : ago(b.ts, Date.now() + this.skew), title: new Date(b.ts).toLocaleString(), ...(sending ? {} : { 'data-ts': b.ts }) }),
       turnable ? iconButton('split', 'Fork from here', () => this.forkAt(S, b), { cls: 'chat-fork-btn', size: 14 }) : null,
       turnable ? iconButton('rotate-ccw', 'Rewind to here', () => this.rewindAt(S, b), { size: 14 }) : null,
       this.copyButton(copy)));
@@ -3685,7 +3743,7 @@ export class ChatView {
     // time inside the side chat's) is the conversation's, not hers here.
     const theirs = this.sessions.get(F.parent)?.t.marks;
     // Claude Code's answer may come first: a command it won't run writes only its error ("Unknown command…").
-    const i = all.findIndex((e) => ['user', 'paste', 'command', 'image', 'error', 'note'].includes(e.kind) && Date.parse(e.ts) >= F.since
+    const i = all.findIndex((e) => ['user', 'paste', 'command', 'image', 'error', 'note'].includes(e.kind) && this.localTime(e.ts) >= F.since
       && !(e.uuid && theirs?.has(e.uuid)));
     return i < 0 ? [] : all.slice(i);
   }
@@ -3949,11 +4007,12 @@ export class ChatView {
   // A reply; where its turn ends: Copy, Fork from here (keeping this reply), the time.
   agentBlock(b, last, S = null, next = null) {
     const wrap = h('div.chat-agent' + (last ? '.last' : ''), null, b.texts.map((text) => this.codeCopies(h('div.chat-md', { html: replyHtml(text) }))));
+    this.checkPaths(wrap, S);
     if (b.end) {
       const real = S && !S.sample;
       wrap.append(h('div.chat-meta', null, this.copyButton(b.texts.join('\n\n')),
         real ? iconButton('split', 'Fork from here', () => (next ? this.forkAt(S, next, { refill: false }) : this.forkAll(S)), { cls: 'chat-fork-btn', size: 14 }) : null,
-        h('span.chat-time', { text: ago(b.ts), title: new Date(b.ts).toLocaleString(), 'data-ts': b.ts })));
+        h('span.chat-time', { text: ago(b.ts, Date.now() + this.skew), title: new Date(b.ts).toLocaleString(), 'data-ts': b.ts })));
     }
     return wrap;
   }
@@ -4444,7 +4503,8 @@ export class ChatView {
     // At each opening (/usage or a click on the ring): the saved reading, then a fresh one from
     // Claude Code's /usage screen, run unseen in a free conversation of this profile.
     this.usageAt = Date.now();
-    const asking = this.refreshUsageLive(() => { if (this.pop === el) this.fillUsage(el, body(this.usage)); });
+    // A click always asks again (her 2026-12-10 ask: "update once it's clicked"), not a reading from the last minute.
+    const asking = this.refreshUsageLive(() => { if (this.pop === el) this.fillUsage(el, body(this.usage)); this.renderStatus(); }, null, true);
     el.replaceChildren(...body(u, asking ? 'Refreshing…' : ''));
     this.showPop(anchor, el); // placed with its rows, then they grow in from empty
     this.fillUsage(el, body(u, asking ? 'Refreshing…' : ''), true);
@@ -4542,14 +4602,26 @@ export class ChatView {
 
   // Claude Code's /usage, read off its screen and closed again (Esc); the reading is saved for its
   // profile and goes to this.usage when that's the profile shown. S: a free conversation (else one is found).
-  refreshUsageLive(done, S = null) {
+  refreshUsageLive(done, S = null, fresh = false) {
     // Never in a conversation's own Claude Code: a /usage screen left open there took her next
     // messages (her 2026-12-04 report, two stuck at "Sending…"). Always a Claude Code started unseen
     // for it (probeUsage), which reads it and closes; a reading under a minute old is used as it is.
     if (!S?.probe) {
       const account = (S ? S.account : this.usageAccount()) || '';
       const recent = this.liveReadings?.[account];
-      if (recent && !!recent.away === !!this.away && Date.now() - recent.at < 60e3) { done(true); return false; }
+      if (!fresh && recent && !!recent.away === !!this.away && Date.now() - recent.at < 60e3) { done(true); return false; }
+      // A click on the phone's meter (her ask, 2026-12-10: "add update once it's clicked"; on the phone it
+      // did nothing): the PC reads it (phone.js phoneHost usage), and it comes over with the next sync.
+      if (this.phone && fresh && window.cw.phone?.usage) {
+        const before = this.savedUsage(account)?.at || 0;
+        window.cw.phone.usage().then(async (ok) => {
+          // Its sync may be under way already (phoneSync returns at once then): until the reading is here, 3 s at most.
+          for (let i = 0; ok && i < 20 && (this.savedUsage(account)?.at || 0) <= before; i++) { await this.phoneSync(); await sleep(150); }
+          if (ok) await this.refreshUsage();
+          done(!!ok);
+        }, () => done(false));
+        return true;
+      }
       if (this.phone || this.controlled() || this.paused() || !this.defaults.connected) return false; // the phone shows the PC's readings
       this.probeUsage(account).then((ok) => done(!!ok), () => done(false));
       return true;
@@ -5159,7 +5231,7 @@ export class ChatView {
     const soon = Date.now() - (S.turnAt || 0) < TAKE_BACK;
     const replied = () => {
       const i = S.t.entries.findLastIndex((e) => e.kind === 'user' && !e.mid);
-      return i >= 0 && S.t.entries.slice(i + 1).some((e) => ['agent', 'thinking', 'tool'].includes(e.kind) && Date.parse(e.ts || '') >= (S.turnAt || 0) - 2000);
+      return i >= 0 && S.t.entries.slice(i + 1).some((e) => ['agent', 'thinking', 'tool'].includes(e.kind) && this.localTime(e.ts) >= (S.turnAt || 0) - 2000);
     };
     if (!soon || replied() || S.queue?.length || S.rewinding || !this.defaults.connected) return this.interrupt(S);
     this.takeBack(S).catch((e) => this.report(e));
@@ -5184,7 +5256,7 @@ export class ChatView {
       // Code wrote but Chat hadn't read yet goes too; one written later still goes (dropTaken).
       await this.pull(S).catch(() => {});
       const last = blocks(S.t.entries).filter(isPrompt).at(-1);
-      const mine = last && Date.parse(last.ts || '') >= (S.turnAt || 0) - 2000 ? last : null;
+      const mine = last && this.localTime(last.ts) >= (S.turnAt || 0) - 2000 ? last : null;
       if (mine) { S.hold = mine.uuid; S.t.rewindTo(mine.uuid); }
       else S.takenAt = S.turnAt || Date.now();
       this.unsend(S, sent);
@@ -5881,7 +5953,7 @@ export class ChatView {
     if (!S || S.sample || !S.t || !this.isLive(S)) return [];
     // Through Work Remote the task times are the host's clock, which can be off from this PC's: more slack.
     const since = (S.startedAt || 0) - (this.away ? 120e3 : 5e3);
-    return Object.values(S.t.meta.tasks || {}).filter((x) => x.status === 'running' && Date.parse(x.ts) >= since && !S.closedTasks?.has(x.id));
+    return Object.values(S.t.meta.tasks || {}).filter((x) => x.status === 'running' && this.localTime(x.ts) >= since && !S.closedTasks?.has(x.id));
   }
 
   renderTasks(S = this.current) {
@@ -5906,7 +5978,7 @@ export class ChatView {
       }));
     }
     for (const row of el.querySelectorAll('.chat-task')) {
-      const s = Math.max(0, Math.floor((Date.now() - Date.parse(row.task.ts)) / 1000));
+      const s = Math.max(0, Math.floor((Date.now() - this.localTime(row.task.ts)) / 1000));
       row.querySelector('.chat-task-time').textContent = s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s` : `${Math.floor(s / 3600)}h ${String(Math.floor(s / 60) % 60).padStart(2, '0')}m`;
     }
     el.hidden = !tasks.length;
@@ -6303,7 +6375,92 @@ export class ChatView {
 
   // ---------- links, images, scrolling ----------
   // Links open beside Chat: web pages in the browser, file paths in Files.
-  onClick(e) {
+  // ---------- file paths in replies (paths.js) ----------
+  // A reply's paths, whole: from its conversation's folder (or the window's), or home.
+  pathOf(a, S = this.current) {
+    return resolvePath(a.dataset.path, S?.t?.meta.cwd || S?.cwd || this.app.workspace, this.app.info?.home);
+  }
+
+  // Which of a block's path links are real: kept as links (and what they are, file or folder), the
+  // rest back to plain text. Asked of the PC in one go, remembered for the window's life.
+  checkPaths(el, S) {
+    const links = [...el.querySelectorAll('a.chat-path:not([data-kind])')];
+    if (!links.length) return;
+    const known = (this.pathKinds ||= new Map());
+    const ask = [];
+    // On the phone and through Work Remote only the window's folder is reachable (phone-link.cjs FILES,
+    // confine.cjs): a path outside it isn't asked about (one would fail the whole batch, her phone,
+    // 2026-12-10) and isn't a link there.
+    const root = (this.phone || this.away) ? String(this.app.workspace || '').replace(/[\\/]+$/, '').toLowerCase() : '';
+    const reachable = (p) => !root || p.toLowerCase() === root || p.toLowerCase().startsWith(root + (p.includes('\\') ? '\\' : '/'));
+    for (const a of links) {
+      const p = this.pathOf(a, S)?.path;
+      if (!p || !reachable(p)) { this.unlinkPath(a); continue; }
+      a.dataset.whole = p;
+      if (known.has(p)) this.markPath(a, known.get(p));
+      else ask.push(p);
+    }
+    if (!ask.length || !window.cw?.fs?.kinds) return;
+    const paths = [...new Set(ask)];
+    for (const p of paths) known.set(p, undefined); // asked: not again while the answer comes
+    window.cw.fs.kinds(paths).then((kinds) => {
+      paths.forEach((p, i) => known.set(p, kinds?.[i] || null));
+      for (const a of el.querySelectorAll('a.chat-path:not([data-kind])')) if (known.get(a.dataset.whole) !== undefined) this.markPath(a, known.get(a.dataset.whole));
+    }, () => { for (const p of paths) known.delete(p); });
+  }
+  markPath(a, kind) {
+    if (kind === undefined) return; // still being asked
+    if (!kind) return this.unlinkPath(a);
+    a.dataset.kind = kind;
+    a.title = `${a.dataset.whole}\nClick to open · right-click for more`;
+  }
+  unlinkPath(a) { if (a.isConnected || a.parentNode) a.replaceWith(...a.childNodes); }
+
+  // Click: a folder in Files (in this window's folder; else File Explorer), a page, PDF or picture in
+  // the browser panel, any other file in Files, at its line.
+  async openPath(a, S, how = '') {
+    const r = this.pathOf(a, S);
+    if (!r) return;
+    let kind = a.dataset.kind;
+    if (!kind) kind = (await window.cw.fs.kinds([r.path]).catch(() => [null]))?.[0];
+    if (!kind) return this.app.toast('Couldn’t find ' + r.path);
+    const root = this.app.files?.root;
+    const inRoot = root && (r.path.toLowerCase() === root.toLowerCase() || r.path.toLowerCase().startsWith(root.toLowerCase().replace(/[\\/]$/, '') + (root.includes('\\') ? '\\' : '/')));
+    if (kind === 'dir' && !how) {
+      if (!inRoot) return this.app.phoneUI ? this.app.toast('That folder isn’t in this window’s folder.') : window.cw.fs.openExternal(r.path);
+      this.app.showPanel('files');
+      const F = this.app.files, p = root + r.path.slice(root.length); // the tree's own spelling
+      F.showSidebar?.(true);
+      if (F.filter?.value) { F.filter.value = ''; await F.refreshTree(); }
+      if (p.length > root.length) { F.expanded?.add(p); await F.revealInTree(p); }
+      return;
+    }
+    if (how === 'browser' || (!how && BROWSER_FILE.test(r.path))) {
+      const url = this.app.phoneUI ? null : 'file:///' + r.path.replace(/\\/g, '/').replace(/^\/+/, '').split('/').map(encodeURIComponent).join('/').replace(/^([A-Za-z])%3A/, '$1:');
+      if (url) return this.app.openInBrowser(url);
+    }
+    this.app.showPanel('files');
+    Promise.resolve(this.app.files.openFile(r.path, r.line)).catch(() => this.app.toast('Could not open ' + r.path));
+  }
+
+  // Right-click: Open, Open in browser panel, Show in folder (File Explorer), Copy path.
+  pathMenu(a, at, S) {
+    const r = this.pathOf(a, S);
+    if (!r) return;
+    const dir = a.dataset.kind === 'dir', pc = !this.app.phoneUI;
+    popupMenu(at, [
+      { label: dir ? 'Open in Files' : 'Open', icon: dir ? 'folder' : 'file', action: () => this.openPath(a, S) },
+      ...(!dir && pc ? [{ label: 'Open in browser panel', icon: 'globe', action: () => this.openPath(a, S, 'browser') }] : []),
+      ...(!dir ? [{ label: 'Open in Files', icon: 'file-text', action: () => this.openPath(a, S, 'files') }] : []),
+      ...(pc ? [{ label: 'Show in folder', icon: 'folder-open', action: () => window.cw.fs.reveal(r.path) }] : []),
+      '-',
+      { label: 'Copy path', icon: 'copy', action: () => { navigator.clipboard.writeText(r.path).catch(() => {}); this.app.toast('Copied'); } },
+    ]);
+  }
+
+  onClick(e, S = this.current) {
+    const link = e.target.closest('a.chat-path');
+    if (link) { e.preventDefault(); this.openPath(link, S); return; }
     const a = e.target.closest('a[href]');
     if (!a) return;
     e.preventDefault();

@@ -549,4 +549,4 @@ function createRemoteService({ store, routes, onState, snapshot, action, onEvent
   };
 }
 
-module.exports = { createRemoteService };
+module.exports = { createRemoteService, cleanSignal, DIRECT_WAIT }; // the last two: Work Chat Android's direct link too (phone.cjs)

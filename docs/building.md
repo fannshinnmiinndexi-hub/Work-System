@@ -11,7 +11,7 @@ npm.cmd run test:work
 npm.cmd run test:chat
 npm.cmd run test:installer
 npm.cmd run build:installer
-npm.cmd run test:installer -- dist/Work-System-Setup-3.0.0-x64.exe
+npm.cmd run test:installer -- dist/Work-System-Setup-3.1.1-x64.exe
 npm.cmd run test:memory-setup
 ```
 

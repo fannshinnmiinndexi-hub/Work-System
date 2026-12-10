@@ -248,7 +248,7 @@ export function blocks(entries, { done = false } = {}) {
       else out.push(cur = { type: 'agent', texts: [e.text], ts: e.ts });
     } else if (e.kind === 'note' && cur?.type === 'tools' && cur.tools.some((t) => INTERRUPTED.test(t.result?.text || ''))) {
       continue; // the tool line already says "interrupted"
-    } else out.push(cur = { type: e.kind, text: e.text, ts: e.ts, model: e.model });
+    } else out.push(cur = { type: e.kind, text: e.text, ts: e.ts, model: e.model, ...(e.label ? { label: e.label } : {}) });
   }
   // A Claude turn that ended on thinking, with no reply (stopped, or rewound to, mid-turn): Claude Code
   // writes Claude's own thinking empty and the words meant for her as a thinking block, so those last

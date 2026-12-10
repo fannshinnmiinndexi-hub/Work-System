@@ -249,6 +249,23 @@ async function run() {
     assert.match((await ok('inspect')).elements.join('\n'), /draft across panel/);
     await work.evaluate(() => window.__app.closePanel('browser'));
 
+    // Her ask (2026-12-10): the agent shows her a file in Files and uses Work's terminal where she sees it.
+    fs.writeFileSync(path.join(project, 'shown.md'), '# Shown\none\ntwo\n');
+    const shown = await mcp('work_open_file', { path: 'shown.md', line: 2 });
+    assert.deepEqual([shown.kind, shown.line, path.basename(shown.opened)], ['file', 2, 'shown.md']);
+    assert.equal(await work.evaluate(() => window.__app.files.active?.name), 'shown.md');
+    assert.match((await mcp('work_open_file', { path: 'nope.md' })).error, /Nothing at/);
+    const ran = await mcp('work_terminal', { action: 'run', command: 'Write-Output ("agent-" + (6*7))', wait: 20 });
+    assert.match(ran.output, /agent-42/, JSON.stringify(ran));
+    assert.equal(await work.evaluate(() => !!window.__app.api.getPanel('terminal')), true, 'The terminal panel did not show.');
+    const listed = await mcp('work_terminal', { action: 'list' });
+    assert.equal(listed.tabs.length, 1);
+    assert.match((await mcp('work_terminal', { action: 'read', lines: 5 })).output, /agent-42/);
+    assert.match((await mcp('work_terminal', { action: 'run', command: 'a\nb' })).error, /one line/);
+    await mcp('work_terminal', { action: 'close' });
+    assert.deepEqual((await mcp('work_terminal', { action: 'list' })).tabs, []);
+    await work.evaluate(() => { window.__app.closePanel('terminal'); window.__app.closePanel('files'); });
+
     // A new tab created while Work is hidden has never had a desktop paint.
     await mcp('browser_tabs', { action: 'new', url: base + '/form' });
     await paneShot('new-while-hidden', await shot('new-while-hidden'));

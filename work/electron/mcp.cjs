@@ -52,6 +52,25 @@ const TOOLS = [
     }, required: ['panel'] },
   },
   {
+    name: 'work_open_file',
+    description: "Show the user a file or folder in Work's Files panel (in Work Chat, on its right): a file opens in a tab, at a line if given; a folder opens in the tree. A relative path is from Work's folder. Doesn't move the user's typing focus. Use it to show what you made or changed, not to read a file (use your own tools for that).",
+    inputSchema: { type: 'object', properties: {
+      path: { type: 'string', description: 'The file or folder, whole or relative to Work\'s folder' },
+      line: { type: 'integer', description: 'For a text file: the line to show' },
+    }, required: ['path'] },
+  },
+  {
+    name: 'work_terminal',
+    description: "Use the terminal panel of Work, where the user sees it: list its tabs, open a new one, run a command in one (typed with Enter, as the user would), read what a tab shows, or close one. run opens the panel, waits for the output to go quiet (up to wait seconds, default 10, at most 120) and returns the tab's last lines and whether it was still printing; read later for a long command. The shell is the user's own (cmd.exe or PowerShell on Windows). Claude Code's own terminals aren't among the tabs. Ask the user before anything that deletes, installs or sends.",
+    inputSchema: { type: 'object', properties: {
+      action: { type: 'string', enum: ['list', 'new', 'run', 'read', 'close'], description: 'Default list' },
+      tab: { type: 'integer', description: 'The tab index from list (default: the active tab; run opens a new tab if there is none)' },
+      command: { type: 'string', description: 'For run: the command line' },
+      wait: { type: 'number', description: 'For run: seconds to wait for the output to go quiet (default 10, at most 120)' },
+      lines: { type: 'integer', description: 'For run and read: how many last lines to return (default 60, at most 400)' },
+    } },
+  },
+  {
     name: 'browser_tabs',
     description: "The tabs of Work's browser panel: list them (index, title, URL, which is active), select one (the tools then act on it), open a new one (optionally at a URL), or close one. A link that opens a new window opens as a new tab, and the tools go on in it (browser_click says openedNewTab).",
     inputSchema: { type: 'object', properties: {
@@ -129,7 +148,7 @@ const TOOLS = [
   },
 ];
 
-const INSTRUCTIONS = "Use Work's live browser tabs with the panel open or closed, including when Work is minimized or hidden. Ordinary actions never open the panel, reveal the window or take focus. Use browser_open_panel only to explicitly show the browser panel, and work_panel to show or hide the files, terminal or browser panel when the user asks. Dev servers come from .work/launch.json and .claude/launch.json.";
+const INSTRUCTIONS = "Use Work's live browser tabs with the panel open or closed, including when Work is minimized or hidden. Ordinary actions never open the panel, reveal the window or take focus. Use browser_open_panel only to explicitly show the browser panel, work_panel to show or hide the files, terminal or browser panel when the user asks, work_open_file to show the user a file or folder, and work_terminal to run commands where the user sees them. Dev servers come from .work/launch.json and .claude/launch.json.";
 
 // work-computer: the same pipe, for `work-mcp.exe --computer` (computer.cjs does the work).
 const COMPUTER_NOT_IN_WORK = 'This agent is not running in a Work terminal, so computer use through Work is not available. Start the agent from a terminal inside Work.';
@@ -298,6 +317,8 @@ async function callTool(call, name, args = {}) {
     browser_navigate: { action: 'navigate', url: args.url, expect: args.expect },
     browser_open_panel: { action: 'open-panel' },
     work_panel: { action: 'panel', panel: args.panel, op: args.action || 'open' },
+    work_open_file: { action: 'open-file', path: args.path, line: args.line },
+    work_terminal: { action: 'terminal', op: args.action || 'list', tab: args.tab, command: args.command, wait: args.wait, lines: args.lines },
     browser_click: { action: 'click', ref: args.ref, text: args.text, selector: args.selector, nth: args.nth, expect: args.expect },
     browser_fill: { action: 'fill', ref: args.ref, label: args.label, selector: args.selector, nth: args.nth, value: args.value },
     browser_scroll: { action: 'scroll', direction: args.direction, pages: args.pages, ref: args.ref, paneRef: args.paneRef, paneSelector: args.paneSelector },

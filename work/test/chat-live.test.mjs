@@ -106,6 +106,14 @@ test('chat-sessions reads a folder\'s conversations, whole lines only, and plan 
     { t: 9, h: 3, w: 26, hr: 'z', wr: 'z', s: 'cccccccc-bbbb-4ccc-8ddd-eeeeeeeeeeee' }, { t: 10, h: 7, w: 7 }] }));
   fs.writeFileSync(path.join(store, 'usage-meter_b.json'), JSON.stringify({ 'history-1': [{ t: 2, h: 50, w: 50, s: ID }] }));
   assert.deepEqual(chats.usage(), { at: 3, fiveHour: { used: 1, resetsAt: '2026-12-02T11:00:00.000Z' }, weekly: { used: 29, resetsAt: '2026-12-09T02:00:00.000Z' } });
+  // Her report (2026-12-10, "the usage meter isn't refreshing"): a newer reading from a session that wrote no
+  // transcript (Chat's /usage reading, one just started) is this profile's when its session-env is here.
+  const quiet = 'dddddddd-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+  fs.writeFileSync(path.join(store, 'usage-meter_c.json'), JSON.stringify({ 'history-1': [{ t: 12, h: 40, w: 41, s: quiet }] }));
+  assert.equal(chats.usage().at, 3, 'a session known nowhere: not this profile\'s');
+  fs.mkdirSync(path.join(home, '.claude', 'session-env', quiet), { recursive: true });
+  assert.deepEqual(chats.usage(), { at: 12, fiveHour: { used: 40, resetsAt: null }, weekly: { used: 41, resetsAt: null } });
+  fs.rmSync(path.join(store, 'usage-meter_c.json'));
 
   // The files Chat's settings open: settings.json and her personal instructions, in this home.
   const files = { settings: path.join(home, '.claude', 'settings.json'), instructions: path.join(home, '.claude', 'CLAUDE.md') };

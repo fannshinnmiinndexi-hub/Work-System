@@ -69,7 +69,7 @@ function createDownloads({ fetch, folder, send, piece = PIECE }) {
     const { signal } = job.controller;
     const emit = patch => { if (!job.quiet) send(job.record, { id, name: job.name, ...patch }); };
     const dir = folder();
-    let temp = null, handle = null, target = null;
+    let temp = null, handle = null, target = null, failed = null;
     const inflight = new Set();
     try {
       try {
@@ -138,7 +138,7 @@ function createDownloads({ fetch, folder, send, piece = PIECE }) {
       if (finished.size > 100) finished.delete(finished.keys().next().value);
       emit({ state: 'done', received: size, size, path: target });
     } catch (error) {
-      if (!signal.aborted) emit({ state: 'failed', error: String(error?.message || error).slice(0, 300) });
+      failed = error;
     } finally {
       await Promise.allSettled(inflight);
       running.delete(id);
@@ -146,6 +146,8 @@ function createDownloads({ fetch, folder, send, piece = PIECE }) {
       if (temp) await fsp.unlink(temp).catch(() => {});
       // A name reserved for a rename that failed.
       if (target && temp) await fsp.unlink(target).catch(() => {});
+      // Said once the partial file is gone, not before (the test looked in between and found it).
+      if (failed && !signal.aborted) emit({ state: 'failed', error: String(failed?.message || failed).slice(0, 300) });
       job.done();
     }
   }

@@ -50,7 +50,18 @@ DROP_TAGS = (
     "side-sessions-event",
     "ci-monitor-event",
     "user-memory-input",
+    "tools-used-before-summary",
+    "previous-conversation",
+    "fork-boilerplate",
+    # Messages to the agent from other agents, not from the user: a subagent's report, another
+    # session's, a teammate's, a channel's. The agent's next reply says what it took from them.
+    "agent-message",
+    "cross-session-message",
+    "teammate-message",
+    "channel",
 )
+# Who wrote a turn, as newer Claude Code marks it (origin.kind): only "human" turns are the user's.
+NOT_THE_USER = ("peer", "coordinator")
 HARNESS_LINES = {
     "[Request interrupted by user]",
     "[Request interrupted by user for tool use]",
@@ -214,6 +225,9 @@ def parse_claude_lines(lines: list[bytes], names: dict | None = None) -> list[di
         uuid = obj.get("uuid", "")
         if typ == "user":
             if obj.get("toolUseResult") is not None:
+                continue
+            origin = obj.get("origin")
+            if isinstance(origin, dict) and origin.get("kind") in NOT_THE_USER:
                 continue
             texts: list[str] = []
             if isinstance(content, str):

@@ -254,6 +254,9 @@ function createPhoneLink(deps) {
         if (Number.isInteger(cols) && Number.isInteger(rows)) await deps.run(record, 'pty:resize', [t.id, cols, rows]);
         return { ...t, output: deps.history(record).find(([id]) => id === t.id)?.[1] || '' };
       }
+      // A click on the phone's plan usage: the PC reads /usage as a click there would (src/phone.js
+      // phoneHost usage); the reading reaches the phone with its next sync (cw.chat.usage).
+      case 'phone:usage': return deps.view(record, 'usage');
       case 'phone:close-terminal': return Number.isSafeInteger(args[0]) && !limited(s) ? deps.view(record, 'closeTerm', args[0]) : false;
       case 'phone:browser': return deps.browser(record, args);
       case 'chat:image': {
@@ -296,9 +299,17 @@ function createPhoneLink(deps) {
     if (session && typeof session === 'object' && Number.isSafeInteger(result?.id) && !s.record.win.isDestroyed()) {
       s.chats.add(result.id);
       const chat = session.chat && typeof session.chat === 'object' ? session.chat : {};
-      await deps.view(s.record, 'adopt', { ...chat, id: session.id, ptyId: result.id, account: session.account || '',
+      const sized = await deps.view(s.record, 'adopt', { ...chat, id: session.id, ptyId: result.id, account: session.account || '',
         cwd: session.cwd, permission: session.permissionMode || '', forkFrom: session.forkFrom || null, started: session.resume === true,
-        config: args[0] && typeof args[0] === 'object' ? args[0] : null, phone: true }).catch(() => {});
+        config: args[0] && typeof args[0] === 'object' ? args[0] : null, phone: true }).catch(() => null);
+      // Its size, the PC's once its Chat took it in: the phone draws it at that size from its first output
+      // (terminal.js spawn); the pty:size sent meanwhile came before the phone knew the terminal. The size
+      // the PC's Chat gave it, not the terminal's now: that resize is a message main handles a moment
+      // later (her phone, 2026-12-10: the answer still said 80x24).
+      const given = sized && Array.isArray(sized[result.id]) ? sized[result.id] : null;
+      if (given?.length === 2 && given.every((n) => Number.isInteger(n) && n > 0)) return { ...result, size: given };
+      const size = deps.sizes(s.record).find(([id]) => id === result.id);
+      if (size) return { ...result, size: [size[1], size[2]] };
     }
     return result;
   }
@@ -335,6 +346,7 @@ function createPhoneLink(deps) {
       output: [...ids].map((id) => [id, out.get(id) || '']),
       sizes: deps.sizes(s.record).filter(([id]) => ids.has(id)),
       looking: Array.isArray(st?.looking) ? st.looking : [],
+      now: Date.now(), // this PC's clock (chat.js hostClock)
     };
     if (st?.store && Object.keys(st.store).length) reply.store = storeOut(s, st.store);
     return reply;
