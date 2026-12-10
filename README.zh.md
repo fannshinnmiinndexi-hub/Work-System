@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/fannshinnmiinndexi-hub/Work-System/releases/latest"><img alt="版本 3.1.1" src="https://img.shields.io/badge/version-3.1.1-d97757?style=flat-square"></a>
+  <a href="https://github.com/fannshinnmiinndexi-hub/Work-System/releases/latest"><img alt="版本 3.1.2" src="https://img.shields.io/badge/version-3.1.2-d97757?style=flat-square"></a>
   <img alt="Windows 64 位" src="https://img.shields.io/badge/Windows-x64-3b82c4?style=flat-square">
   <img alt="Android 8 或更新" src="https://img.shields.io/badge/Android-8%2B-3a9f6b?style=flat-square">
   <a href="https://claude.com/claude-code"><img alt="用 Claude Code 构建" src="https://img.shields.io/badge/built%20with-Claude%20Code-d97757?style=flat-square"></a>
@@ -99,9 +99,9 @@ Work 的第二个视图，仿照 Claude 应用的样子，用来进行 Claude Co
 
 从[最新版本](https://github.com/fannshinnmiinndexi-hub/Work-System/releases/latest)下载：
 
-- **Work-System-Setup-3.1.1-x64.exe**（557 MB）：Work、Work Chat、MiniBrowser 和 Dreaming，连同记忆系统及其 Python。
-- **Work-Remote-Setup-3.1.1-x64.exe**（112 MB）：只用于通过 Work Remote 控制另一台电脑的那台电脑。
-- **Work-Chat-3.1.1.apk**（6 MB）：Work Chat Android。也可以在 Work Chat › Settings › Remote 里让 Work 发到你的手机上。
+- **Work-System-Setup-3.1.2-x64.exe**（557 MB）：Work、Work Chat、MiniBrowser 和 Dreaming，连同记忆系统及其 Python。
+- **Work-Remote-Setup-3.1.2-x64.exe**（112 MB）：只用于通过 Work Remote 控制另一台电脑的那台电脑。
+- **Work-Chat-3.1.2.apk**（6 MB）：Work Chat Android。也可以在 Work Chat › Settings › Remote 里让 Work 发到你的手机上。
 
 按用户安装，不需要管理员权限。运行于 64 位 Windows；在 Windows 11 上开发和测试。Work Chat 需要已安装并登录过一次的 Claude Code。手机应用需要 Android 8 或更新版本。
 
@@ -137,7 +137,7 @@ Work 的第二个视图，仿照 Claude 应用的样子，用来进行 Claude Co
 - `mcp/`：Agent 工具背后的原生辅助程序
 - `scripts/` 和 `test/`：构建脚本和测试
 
-3.1.1 通过了 269 项单元测试、记忆系统的 95 项测试，以及 28 组用一次性数据驱动真实窗口、安装程序和手机界面的测试套件。见[构建和测试](docs/building.md)。
+3.1.2 通过了 273 项单元测试、记忆系统的 95 项测试，以及 28 组用一次性数据驱动真实窗口、安装程序和手机界面的测试套件。见[构建和测试](docs/building.md)。
 
 ## 许可
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.1.2 — 2026-12-10
+
+- Work Chat Android: a conversation already running on the PC couldn't send from the phone ("Not sent: it's back in the box"), and its terminal couldn't scroll back. The phone drew that terminal from the PC's last 64 KB of output, and Claude Code redraws its screen in place, so after a while that output no longer held its message box or the lines above. Once the output is cut, the phone now gets the terminal as the PC shows it (the scrollback, the screen and the box), at the size it was drawn at. Work Remote's PC in control had the same problem, and now gets it the same way.
+- Work Chat Android: Chat's Claude Code terminal scrolls back with a swipe, as the Terminal panel's do.
+- Work Remote: the PC in control can hand control to the host without ending the session (**Give control to …** in its pill). The host then works as usual and the other PC watches: it sees the host's files, terminals, Work Chat and pages as they change, can read and download the shared folder's files, and changes nothing. Either side can ask the other for control (**Ask for control**, in the note at the bottom or the pill); the side with control answers **Give control** or **Keep control**. A session still starts with the PC in control in charge. While watched, the host's pill has Give control and Disconnect.
+
 ## 3.1.1 — 2026-12-10
 
 3.1.0 was a test build, never released; 3.1.1 is the same with the fixes found testing it on her phone, all listed below.

@@ -57,6 +57,7 @@ function useHardenedPtyCleanup(terminal) {
 // three quarters, and the relay takes 8 MB, so a PNG over 4 MB is scaled down to fit first.
 const REMOTE_IMAGE = 4 * 1024 * 1024;
 const REMOTE_IMAGE_BASE64 = Math.ceil(REMOTE_IMAGE / 3) * 4;
+const HISTORY = 65536; // what each terminal keeps of its output for the other side (remoteHistory)
 const REMOTE_IMAGE_ONLY = 'Through Work Remote, images paste only into Claude Code.';
 const REMOTE_IMAGE_LARGE = 'This image is too large to paste through Work Remote.';
 
@@ -138,7 +139,11 @@ function startTerminals({ handleWork, onWork, ownRecord, env, agentBin, notify, 
     ptys.set(id, entry);
     const send = (channel, payload) => {
       if (!ptys.has(id)) return;
-      if (channel === 'pty:data') entry.output = (entry.output + payload).slice(-65536);
+      if (channel === 'pty:data') {
+        entry.output += payload;
+        // Its last 64 KB; once cut, the other side draws it from this PC's screen instead (cut).
+        if (entry.output.length > HISTORY) { entry.output = entry.output.slice(-HISTORY); entry.cut = true; }
+      }
       if (entry.queue) entry.queue.push([channel, payload]);
       else if (!owner.isDestroyed()) (monitor || ((_r, ...args) => owner.send(...args)))(record, channel, id, payload);
     };
@@ -210,7 +215,10 @@ function startTerminals({ handleWork, onWork, ownRecord, env, agentBin, notify, 
 
   return {
     spawn,
-    remoteHistory: windowId => [...ptys.entries()].filter(([, e]) => e.windowId === windowId).map(([id, e]) => [id, e.output]),
+    // [[id, output, cut]] of one window's terminals: each one's last output, whole unless cut. A cut
+    // one's lost its start, as a Claude Code drawing in place had its box's rules (3.1.2): the other
+    // side draws it from this PC's screen (terminal.js screens), this output only failing that.
+    remoteHistory: windowId => [...ptys.entries()].filter(([, e]) => e.windowId === windowId).map(([id, e]) => [id, e.output, !!e.cut]),
     // Each live terminal's size, [[id, cols, rows]], of one window.
     sizes: windowId => [...ptys.entries()].filter(([, e]) => e.windowId === windowId && !e.exited).map(([id, e]) => [id, e.p.cols, e.p.rows]),
     available: () => !!pty,

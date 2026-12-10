@@ -715,6 +715,10 @@ function handleWork(channel, fn) {
     const r = ownRecord(e);
     if (!r) throw new Error('Untrusted Work request.');
     const mode = remote.mode(r);
+    // Watching the host (control handed to it): only reads reach it; this PC's own browser still works.
+    if (mode === 'remote' && remote.viewing(r) && !remote.localInRemote(channel) && (remote.forwards(channel) || remote.slow(channel) || ['chat:image', 'servers:start', 'pty:clipboard'].includes(channel)) && !remote.watches(channel)) {
+      throw new Error('The host has control now. Ask for it to do this.');
+    }
     if (mode === 'remote' && remote.slow(channel)) return remote.callSlow(r, channel, args);
     // An image attached in Chat: its bytes go as base64 (a call's arguments travel as JSON), made
     // small enough for one message.
@@ -747,6 +751,7 @@ function onWork(channel, fn) {
     if (remote.mode(r) === 'remote' && channel === 'pty:notify') return remoteNotify(r, ...args);
     if (remote.mode(r) === 'remote' && channel === 'pty:kill' && remoteAlerts.has(r.win.id)) notifications.closeTerminal(r.win.id, args[0]);
     if (remote.mode(r) === 'remote' && remote.forwards(channel)) {
+      if (remote.viewing(r) && !remote.watches(channel)) return; // watching: its typing and sizes stay here
       remote.call(r, channel, args).catch(() => {});
     } else if (remote.mode(r) === 'remote' && remote.localInRemote(channel)) fn(e, ...args);
     else if (!remote.blocksLocal(r) || (remote.controlled(r) && HOST_BROWSER.has(channel)) || (channel === 'browser:place' && (remote.controlled(r) || !args[1]))) fn(e, ...args);
@@ -757,7 +762,7 @@ const HOST_ONLY = new Set(['accounts', 'accountFor', 'createAccount', 'share', '
 for (const name of ['accounts', 'accountFor', 'history', 'createAccount', 'share', 'stopSharing', 'changePassword',
   'deleteAccount', 'forget', 'login', 'disconnect', 'state', 'settings', 'saveSettings', 'createNetwork', 'joinNetwork', 'leaveNetwork',
   'download', 'cancelDownload', 'showDownload', 'downloadFolder', 'chooseDownloads', 'upload', 'cancelUpload', 'chooseUploads', 'previewUrl', 'browser',
-  'say', 'talk', 'typing']) {
+  'say', 'talk', 'typing', 'control', 'hostView']) {
   ipcMain.handle('remote:' + name, (e, ...args) => {
     if (remoteOnly && HOST_ONLY.has(name)) throw new Error('This is the Work Remote app: it controls another PC and shares nothing.');
     return remote.method(ownRecord(e), name, args);
@@ -766,6 +771,7 @@ for (const name of ['accounts', 'accountFor', 'history', 'createAccount', 'share
 ipcMain.handle('remote:view', (e, data) => {
   const r = ownRecord(e);
   if (!r || remote.mode(r) !== 'remote') throw new Error('Work Remote is not connected.');
+  if (remote.viewing(r)) return false; // the host has control: its view comes here, not this one's there
   return remote.call(r, 'view', [data]);
 });
 
@@ -1269,7 +1275,7 @@ async function phoneUnit(folder, access = { full: true }) {
   }
   throw new Error('Work Chat didn’t open on the PC.');
 }
-const PHONE_VIEW = new Set(['usage', 'state', 'getStore', 'setStore', 'forget', 'adopt', 'turn', 'release', 'addTerm', 'closeTerm']);
+const PHONE_VIEW = new Set(['usage', 'screens', 'state', 'getStore', 'setStore', 'forget', 'adopt', 'turn', 'release', 'addTerm', 'closeTerm']);
 phoneLink = createPhoneLink({
   accounts: phoneAccounts,
   unit: phoneUnit,

@@ -125,7 +125,16 @@ body.rm-open .tb-win { position: relative; z-index: 1451; }
 
 /* Controlled: the host's clicks reach nothing but the window buttons. */
 .rm-shield { position: fixed; inset: 0; z-index: 1400; cursor: not-allowed; }
-body.rm-controlled .tb-win { position: relative; z-index: 1401; }
+body:is(.rm-controlled, .rm-viewing) .tb-win { position: relative; z-index: 1401; }
+/* Watching the host (control handed to it, 3.1.2): the pill stays usable above the lock (Ask for control, Disconnect). */
+body.rm-viewing .rm-pill { position: relative; z-index: 1401; }
+body.rm-viewing #dock { filter: saturate(.85); }
+.rm-pill.viewed .rm-dot { background: var(--accent); }
+.rm-pill.viewing { background: var(--pill); }
+.rm-notice .rm-ask-btn { color: inherit; font-weight: 600; white-space: nowrap; }
+/* The other PC asks for control: the side with it says yes or no. Above the lock, the chat and Work Remote's own screens (1450). */
+.rm-ask { position: fixed; left: 50%; top: calc(var(--titlebar-h, 40px) + 14px); transform: translateX(-50%); z-index: 1460; display: flex; align-items: center; gap: 10px; max-width: min(560px, calc(100vw - 32px)); padding: 10px 12px 10px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--fg); font-size: 13.5px; box-shadow: var(--shadow-menu); }
+.rm-ask-text { flex: 1; min-width: 0; }
 body.rm-controlled #dock { filter: saturate(.85); }
 .rm-notice { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 1402; display: flex; align-items: center; gap: 10px; max-width: min(720px, calc(100vw - 40px)); padding: 10px 16px; border-radius: 12px; background: var(--notice-bg); color: var(--notice-fg); font-size: 13px; box-shadow: 0 8px 24px #00000030; }
 .rm-notice .rm-preview-link { color: inherit; opacity: .75; white-space: nowrap; }
@@ -136,7 +145,7 @@ body.rm-controlled #dock { filter: saturate(.85); }
 .rt-box { position: fixed; right: 16px; bottom: 16px; z-index: 1403; width: min(320px, calc(100vw - 32px)); height: min(400px, calc(100vh - 80px)); display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); color: var(--fg); box-shadow: var(--shadow-menu); overflow: hidden; cursor: auto; }
 .rt-box[hidden], .rt-bubble[hidden] { display: none; }
 /* Clear of the host's notice (bottom centre) and of the downloads tray on the PC in control. */
-body.rm-controlled :is(.rt-bubble, .rt-box) { bottom: 72px; }
+body:is(.rm-controlled, .rm-viewing) :is(.rt-bubble, .rt-box) { bottom: 72px; }
 body.rt-on .rm-downloads { bottom: 72px; }
 .rt-head { display: flex; align-items: center; gap: 8px; flex: none; height: 40px; padding: 0 6px 0 12px; border-bottom: 1px solid var(--line); color: var(--muted); cursor: grab; user-select: none; }
 .rt-head:active, .rt-dragging { cursor: grabbing; }

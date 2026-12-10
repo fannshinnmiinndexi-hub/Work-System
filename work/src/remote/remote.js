@@ -38,7 +38,11 @@ export class RemoteUI {
     this.app = app;
     this.service = window.cw.remote;
     this.service.onState(state => this.changed(state));
-    this.mode = 'local'; // local | shared (waiting) | controlled (host, a remote PC has control) | remote (this PC controls another)
+    this.service.onControl(event => this.controlEvent(event));
+    // local | shared (waiting) | controlled (host, a remote PC has control) | viewed (host with control
+    // back, the remote PC watching) | remote (this PC controls another; viewing: it handed control over)
+    this.mode = 'local';
+    this.viewing = false;
     this.account = null; // this folder's account, while shared
     this.controller = null; // the remote PC's name while controlled
     this.session = null; // { host, folder, account } while this PC controls another
@@ -49,12 +53,14 @@ export class RemoteUI {
     // Only the chat with the PC in control takes its keys (and nothing else of Work sees them).
     for (const type of ['keydown', 'keyup', 'keypress', 'paste', 'drop', 'contextmenu']) {
       window.addEventListener(type, (e) => {
-        if (this.mode === 'controlled' && this.talk.owns(e.target) && type !== 'drop' && type !== 'contextmenu') {
+        const locked = this.mode === 'controlled' || this.watching; // watching: the host has control
+        if (locked && this.talk.owns(e.target) && type !== 'drop' && type !== 'contextmenu') {
           this.talk.key(e);
           e.stopImmediatePropagation();
           return;
         }
-        if (this.mode === 'controlled') { e.preventDefault(); e.stopImmediatePropagation(); return; }
+        if (locked && this.asking?.contains(e.target)) return; // the card asking for control
+        if (locked) { e.preventDefault(); e.stopImmediatePropagation(); return; }
         // Behind the launch screen Work's shortcuts do nothing; typing in its fields still works.
         if (this.mode !== 'local' || !this.overlay) return;
         const inside = this.overlay.contains(e.target) || !!e.target?.closest?.('.prompt-overlay'); // its confirm dialogs too
@@ -82,13 +88,18 @@ export class RemoteUI {
   }
 
   get folder() { return this.app.workspace || this.app.info.argWorkspace || ''; }
+  // This PC controls another but handed control over: it watches, read-only.
+  get watching() { return this.mode === 'remote' && this.viewing; }
+  // The other PC of the session, by name.
+  get other() { return (this.mode === 'remote' ? this.session?.host : this.controller) || 'The other PC'; }
 
   // ---------------- state ----------------
   setMode(mode) {
     this.mode = mode;
     document.body.classList.toggle('rm-controlled', mode === 'controlled');
     document.body.classList.toggle('rm-remote', mode === 'remote');
-    if (mode === 'controlled') {
+    document.body.classList.toggle('rm-viewing', this.watching);
+    if (mode === 'controlled' || this.watching) {
       document.activeElement?.blur?.();
       document.querySelectorAll('.popup-menu').forEach((m) => m.remove());
       document.body.append(this.shield, this.notice);
@@ -101,25 +112,74 @@ export class RemoteUI {
   renderPill() {
     const p = this.pill; if (!p) return;
     const link = { direct: 'Direct', relay: 'Relay' }[this.link];
-    const label = { shared: 'Shared', controlled: `Controlled from ${this.controller}`, remote: `Remote · ${this.session?.host}` }[this.mode];
+    const label = { shared: 'Shared', controlled: `Controlled from ${this.controller}`, viewed: `Watched by ${this.controller}`,
+      remote: `${this.watching ? 'Watching' : 'Remote'} · ${this.session?.host}` }[this.mode];
     p.hidden = !label;
     if (!label) return;
-    p.className = `rm-pill ${this.mode}`;
+    p.className = `rm-pill ${this.mode}${this.watching ? ' viewing' : ''}`;
     p.replaceChildren(h('span.rm-dot'), h('span', { text: label }), link && this.mode !== 'shared' ? h('span.rm-link-kind', { text: link }) : '');
     const via = { direct: ' Connected directly.', relay: ' Connected through the relay.' }[this.link] || '';
     p.title = { shared: `Work Remote: this window is shared as “${this.account?.name}”. Waiting for a login.`,
       controlled: `${this.controller} controls this window. Close disconnects it.${via}`,
-      remote: `You control ${this.session?.host}'s ${base(this.session?.folder)} window.${via}` }[this.mode];
+      viewed: `You have control. ${this.controller} is watching this window.${via}`,
+      remote: this.watching ? `${this.session?.host} has control of its ${base(this.session?.folder)} window. You're watching.${via}`
+        : `You control ${this.session?.host}'s ${base(this.session?.folder)} window.${via}` }[this.mode];
   }
 
   renderNotice() {
-    if (this.mode !== 'controlled') return;
-    this.notice.replaceChildren(icon('laptop', 16),
-      h('span', null, h('b', { text: this.controller }), ' is controlling this window. You see the changes here; Minimize and Maximize still work, Close disconnects it.'));
+    const ask = h('button.rm-link.rm-ask-btn', { type: 'button', onclick: () => this.askControl() }, 'Ask for control');
+    if (this.mode === 'controlled') {
+      this.notice.replaceChildren(icon('laptop', 16),
+        h('span', null, h('b', { text: this.controller }), ' is controlling this window. You see the changes here; Minimize and Maximize still work, Close disconnects it.'), ask);
+    } else if (this.watching) {
+      this.notice.replaceChildren(icon('eye', 16),
+        h('span', null, h('b', { text: this.session?.host }), ' has control. You’re watching its window.'), ask);
+    }
   }
+
+  // ---------------- control within a session (3.1.2) ----------------
+  // The side with control can give it to the other; the other asks for it, and the side with control
+  // says yes or no (her ask: "host can ask to control and control computer can ask back").
+  async askControl() {
+    if (Date.now() - (this.askedAt || 0) < 4000) return;
+    this.askedAt = Date.now();
+    try { await this.service.control('ask'); this.app.toast(`Asked ${this.other} for control.`); }
+    catch (error) { this.app.toast(plain(error)); }
+  }
+  async giveControl() {
+    this.closeAsk();
+    try { await this.service.control('give'); } catch (error) { this.app.toast(plain(error)); }
+  }
+  // From the other PC: it asks for control, or said no to this PC's asking.
+  controlEvent(event) {
+    if (!event || typeof event !== 'object') return;
+    if (event.refused) { this.askedAt = 0; this.app.toast(`${this.other} kept control.`); }
+    if (!event.ask) return;
+    const mine = this.mode === 'viewed' || (this.mode === 'remote' && !this.viewing); // this side has control
+    if (!mine) return;
+    this.closeAsk();
+    const no = () => { this.closeAsk(); this.service.control('refuse').catch(() => {}); };
+    this.asking = h('div.rm-ask', { role: 'alertdialog', 'aria-label': 'Control asked for' },
+      icon('log-in', 18),
+      h('span.rm-ask-text', null, h('b', { text: this.other }), ' asks for control.'),
+      h('button.btn', { type: 'button', onclick: no }, 'Keep control'),
+      h('button.btn.primary', { type: 'button', onclick: () => this.giveControl() }, 'Give control'));
+    document.body.append(this.asking);
+    this.asking.querySelector('.primary').focus();
+  }
+  closeAsk() { this.asking?.remove(); this.asking = null; }
 
   async pillMenu() {
     if (this.mode === 'shared') return this.open('shared');
+    if (this.mode === 'viewed') {
+      popupMenu(this.pill, [
+        { label: `${this.controller} is watching`, icon: 'eye', disabled: true },
+        '-',
+        { label: `Give control to ${this.controller}`, icon: 'log-in', action: () => this.giveControl() },
+        { label: `Disconnect ${this.controller}`, icon: 'unplug', action: () => this.service.control('end').catch((error) => this.app.toast(plain(error))) },
+      ]);
+      return;
+    }
     if (this.mode !== 'remote') return;
     const folder = await this.service.downloadFolder().catch(() => '');
     if (this.mode !== 'remote') return;
@@ -129,6 +189,8 @@ export class RemoteUI {
       { label: `Downloads go to: ${shortPath(folder)}`, icon: 'download', disabled: true },
       { label: 'Change…', icon: 'folder-open', action: () => this.chooseDownloads() },
       '-',
+      this.viewing ? { label: 'Ask for control', icon: 'log-in', action: () => this.askControl() }
+        : { label: `Give control to ${this.session.host}`, icon: 'eye', action: () => this.giveControl() },
       { label: 'Disconnect', icon: 'unplug', action: () => this.disconnect() },
     ]);
   }
@@ -247,10 +309,12 @@ export class RemoteUI {
     this.setMode('controlled');
   }
   remoteLeft(why = 'disconnected') {
-    if (this.mode !== 'controlled') return;
-    const who = this.controller;
+    if (this.mode !== 'controlled' && this.mode !== 'viewed') return;
+    const who = this.controller, had = this.mode === 'viewed'; // viewed: this PC had control already
     this.controller = null;
+    this.closeAsk();
     this.setMode(this.account?.sharing ? 'shared' : 'local');
+    if (had) { this.app.toast(why === 'lost' ? `Lost the connection to ${who}.` : `${who} disconnected.`); return; }
     this.app.chat?.unfollow(); // its own settings, marks and drafts again, nothing of the other PC's left open
     this.app.chat?.reload(); // its conversations, list and usage again (Chat waited while controlled)
     this.app.toast(why === 'lost' ? `Lost the connection to ${who}. You have control again.` : `${who} disconnected. You have control again.`);
@@ -259,15 +323,44 @@ export class RemoteUI {
   disconnect() { return this.service.disconnect().catch(error => this.app.toast(error.message)); }
 
   changed(state) {
-    const previous = this.mode;
+    const previous = this.mode, wasWatching = this.watching;
     const session = this.session;
     this.account = state.account;
     this.session = state.session;
     this.device = state.device; // this PC's name, as the other side sees it
     this.link = state.link;
-    if (state.mode === 'controlled' && previous === 'controlled') return this.renderPill(); // e.g. it went direct
+    this.viewing = !!state.viewing;
+    if (state.mode === previous && (state.mode === 'controlled' || state.mode === 'viewed')) return this.renderPill(); // e.g. it went direct
+    // Control handed over within the session: on the host, its own again (the PC in control watches)…
+    if (state.mode === 'viewed' && previous === 'controlled') {
+      this.closeAsk();
+      this.setMode('viewed');
+      this.app.chat?.unfollow(); // its own settings, marks and drafts again
+      this.app.chat?.reload();
+      this.app.remoteWorkspace.taken(true);
+      this.app.toast(`You have control. ${this.controller} is watching.`);
+      return;
+    }
+    // …or taken back by the PC in control.
+    if (state.mode === 'controlled' && previous === 'viewed') {
+      this.closeAsk();
+      this.setMode('controlled'); // its notice says so
+      return;
+    }
     if (state.mode === 'controlled') return this.remoteJoined(state.controller);
-    if (previous === 'controlled') this.remoteLeft(state.reason);
+    if (previous === 'controlled' || previous === 'viewed') this.remoteLeft(state.reason);
+    // On the PC in control: it handed control over and watches, or has it back.
+    if (state.mode === 'remote' && previous === 'remote' && wasWatching !== this.watching) {
+      this.closeAsk();
+      this.setMode('remote');
+      if (!this.watching) { // watching: its notice says so
+        this.app.chat?.unfollow(); // its own settings and drafts again (it showed the host's)
+        this.app.remoteWorkspace.taken(false);
+        this.app.toast('You have control again.');
+      }
+      return;
+    }
+    if (wasWatching && state.mode !== 'remote') this.app.chat?.unfollow();
     this.setMode(state.mode);
     if (previous === 'remote' && state.mode !== 'remote') {
       this.app.remoteWorkspace.leave();

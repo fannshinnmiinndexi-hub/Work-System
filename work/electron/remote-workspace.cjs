@@ -11,6 +11,7 @@ const { createDownloads } = require('./remote-download.cjs');
 const { createUploadHost, createUploads } = require('./remote-upload.cjs');
 const { createPreviews } = require('./remote-preview.cjs');
 const { within, filesWithin, FILE_ARGS, readFits } = require('./confine.cjs');
+const { shownHistory } = require('./terminal-history.cjs');
 
 // Calls the PC in control forwards to the host.
 const COMPATIBLE = new Set([
@@ -39,6 +40,11 @@ const LOCAL_IN_REMOTE = new Set(['browser:view', 'browser:active', 'browser:plac
   'dictation:start']);
 const LOCAL_EVENTS = new Set(['browser:view-state', 'browser:open-tab']);
 const RESULTS = new Set(['fs:changed', 'pty:data', 'pty:exit']);
+// While the host has control (3.1.2), the PC that handed it over watches: only these of its calls go
+// through (reads; the browser's pictures, not her input), and nothing of the host's changes for it.
+const WATCH = new Set(['fs:read', 'fs:read-piece', 'fs:readdir', 'fs:list-all', 'fs:kinds', 'fs:search', 'pty:attach',
+  'servers:list', 'chat:list', 'chat:read', 'chat:usage', 'chat:commands', 'chat:settings', 'chat:plugins-available', 'chat:profile',
+  'chat:servers', 'claude-manager:load', 'claude-manager:commands', 'agents:status']);
 const METHODS = new Set(['accounts', 'accountFor', 'history', 'stopSharing', 'changePassword', 'deleteAccount', 'forget',
   'settings', 'saveSettings', 'createNetwork', 'joinNetwork', 'leaveNetwork']);
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -90,8 +96,12 @@ function createRemoteWorkspace({ routes, workData, sameDir, run, terminals, lock
       // A session starts (this window controls another PC, or is controlled): its pop-ups from before go.
       const before = modes.get(record);
       modes.set(record, state.mode);
-      if (state.mode !== before && (state.mode === 'remote' || state.mode === 'controlled')) { talks.delete(record); controlStarted(record); }
+      // Control handed over within a session (controlled <-> viewed) starts nothing new.
+      const hosting = m => m === 'controlled' || m === 'viewed';
+      if ((state.mode === 'remote' && before !== 'remote') || (hosting(state.mode) && !hosting(before))) { talks.delete(record); controlStarted(record); }
+      if (!hosting(state.mode)) views.delete(record);
       if (state.mode !== 'controlled' && talks.has(record)) talkOf(record).typing = false;
+      if (state.mode === 'viewed' && before === 'controlled') views.set(record, new Set(terminals().remoteHistory(record.win.id).map(([id]) => id)));
       if (state.mode !== 'remote') { previews.forget(record); endPages(record); }
       if (state.mode !== 'controlled') {
         uploadHost.closeAll(record);
@@ -104,15 +114,27 @@ function createRemoteWorkspace({ routes, workData, sameDir, run, terminals, lock
     },
     onEvent(record, data) {
       if (data.type === 'snapshot') send(record, 'remote:snapshot', data.value);
+      else if (data.type === 'control') send(record, 'remote:control', data);
+      else if (data.type === 'view' && mode(record) === 'remote' && data.value && typeof data.value === 'object') send(record, 'remote:host-view', data.value);
       else if (RESULTS.has(data.channel) && Array.isArray(data.args)) send(record, data.channel, ...data.args);
       else if (data.type === 'talk' && mode(record) === 'remote') { const line = talkLine(data.line, 'host'); if (line) heard(record, line); }
     },
+    // What the PC in control starts from: this window's state and its terminals, each one's output or,
+    // once that was cut, its screen here, with the size it was drawn at (terminal-history.cjs).
     async snapshot(record) {
       const snapshot = await view(record, 'snapshot');
-      return { ...snapshot, output: terminals().remoteHistory(record.win.id) };
+      const entries = terminals().remoteHistory(record.win.id);
+      const { output, drawn } = await shownHistory(entries, entries.map(([id]) => id), cut => view(record, 'screens', cut));
+      return { ...snapshot, output: [...output], drawn: [...drawn].map(([id, [cols, rows]]) => [id, cols, rows]) };
     },
     async action(record, name, args, valid) {
       if (!valid() || record.win.isDestroyed()) throw new Error('Work Remote is disconnected.');
+      if (name === 'control') return controlAsked(record, args[0]);
+      // The host has control: the other PC watches (WATCH), its browser's pictures at the host's size.
+      if (mode(record) === 'viewed') {
+        if (name === 'browser' && browser && args?.[0] === 'frame') return browser.action(record, view, ['frame', args[1], args[2]]);
+        if (name !== 'talk' && name !== 'job' && !WATCH.has(name)) throw new Error(`${service?.state(record).device || 'The host'} has control now. Ask for it to do this.`);
+      }
       if (name === 'view') return view(record, 'apply', { ...args[0], output: terminals().remoteHistory(record.win.id) }, false);
       if (name.startsWith('upload:')) return uploadHost.action(record, name, args);
       if (name === 'browser' && browser) return browser.action(record, view, args);
@@ -185,6 +207,16 @@ function createRemoteWorkspace({ routes, workData, sameDir, run, terminals, lock
   }))(store());
   const mode = record => service?.state(record).mode || 'local';
   const controlled = record => mode(record) === 'controlled';
+  const viewing = record => mode(record) === 'remote' && !!service?.state(record).viewing;
+  // On the host, while it has control: the terminals the watching PC has (it was given their output).
+  const views = new WeakMap();
+  // The PC in control's side of control (control:give, ask, refuse), on the host.
+  function controlAsked(record, what) {
+    if (what === 'give' && controlled(record)) return service.setDriver(record, 'host');
+    if (what === 'ask' && mode(record) === 'viewed') { send(record, 'remote:control', { type: 'control', ask: true }); return true; }
+    if (what === 'refuse' && controlled(record)) { send(record, 'remote:control', { type: 'control', refused: true }); return true; }
+    throw new Error('That isn’t possible now.');
+  }
   const gated = record => !!(record?.remoteEnabled && !record.closing && mode(record) === 'local');
   // Workspace actions (files, terminals, pages, state): while this window controls another PC they
   // would reach this PC's own, so they are refused here, or forwarded to the host.
@@ -276,12 +308,46 @@ function createRemoteWorkspace({ routes, workData, sameDir, run, terminals, lock
       return choice.canceled ? [] : choice.filePaths;
     },
   };
+  // Control within a session, from either side (3.1.2): give it to the other PC, ask the other for it,
+  // or say no to its asking; on the host, end the session. The side with control decides.
+  const CONTROL = {
+    async control(record, what) {
+      const m = mode(record);
+      if (m === 'remote') {
+        if (!['give', 'ask', 'refuse'].includes(what)) throw new Error('Invalid control.');
+        return backend().call(record, 'control', what);
+      }
+      if (m === 'viewed' && what === 'give') return backend().setDriver(record, 'control');
+      if (m === 'viewed' && what === 'refuse') return backend().tellControl(record, { refused: true });
+      if (m === 'controlled' && what === 'ask') return backend().tellControl(record, { ask: true });
+      if ((m === 'viewed' || m === 'controlled') && what === 'end') { backend().endControl(record); return true; }
+      throw new Error('That isn’t possible now.');
+    },
+    // The host's window as it changes while it has control, for the PC watching (src/remote/workspace.js
+    // hostFlush): terminals and conversations new to it come with their output.
+    async hostView(record, delta) {
+      if (mode(record) !== 'viewed' || !delta || typeof delta !== 'object') return false;
+      const known = views.get(record) || new Set();
+      views.set(record, known);
+      const ids = [...(Array.isArray(delta.terms) ? delta.terms : []), ...(Array.isArray(delta.chats) ? delta.chats : [])]
+        .map(t => t?.ptyId).filter(id => Number.isSafeInteger(id) && !known.has(id));
+      const value = { ...delta, sizes: terminals().sizes(record.win.id) };
+      if (ids.length) {
+        const { output, drawn } = await shownHistory(terminals().remoteHistory(record.win.id), ids, cut => view(record, 'screens', cut));
+        for (const id of ids) known.add(id);
+        value.output = [...output];
+        value.drawn = [...drawn].map(([id, [cols, rows]]) => [id, cols, rows]);
+      }
+      service?.event(record, { type: 'view', value });
+      return true;
+    },
+  };
   // The chat's calls, from either side; the host's work while it is controlled.
   const TALK = {
     async say(record, text) {
       const clean = talkText(text);
       if (!clean) throw new Error('Nothing to send.');
-      if (controlled(record)) {
+      if (controlled(record) || mode(record) === 'viewed') {
         const line = heard(record, { side: 'host', text: clean, at: Date.now() });
         service?.event(record, { type: 'talk', line });
         return line;
@@ -295,7 +361,9 @@ function createRemoteWorkspace({ routes, workData, sameDir, run, terminals, lock
     typing(record, on) { talkOf(record).typing = !!on && controlled(record); return true; },
   };
   return {
-    mode, controlled, gated, blocksLocal, blocksWindow,
+    mode, controlled, gated, blocksLocal, blocksWindow, viewing,
+    // While this PC watches the host (it gave control): what it may still ask of the host.
+    watches: name => WATCH.has(name),
     // The host's person is typing in the chat (main.cjs lets those keys past the lock).
     talkTyping: record => !!talks.get(record)?.typing && controlled(record),
     forwards: name => COMPATIBLE.has(name),
@@ -312,6 +380,8 @@ function createRemoteWorkspace({ routes, workData, sameDir, run, terminals, lock
     startServer,
     method(record, name, args) {
       if (Object.hasOwn(TALK, name) && record?.remoteEnabled && !record.closing) return TALK[name](record, ...args);
+      if (Object.hasOwn(CONTROL, name) && record?.remoteEnabled && !record.closing) return CONTROL[name](record, ...args);
+      if (mode(record) === 'viewed') throw new Error('Work Remote is unavailable in this window.');
       if (!record?.remoteEnabled || controlled(record) || record.closing) throw new Error('Work Remote is unavailable in this window.');
       if (['createAccount', 'share', 'login', 'disconnect', 'state'].includes(name)) return backend()[name](record, ...args);
       if (Object.hasOwn(IN_CONTROL, name)) return IN_CONTROL[name](record, ...args);

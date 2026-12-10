@@ -10,6 +10,8 @@ export function createWorkspaceMirror(app) {
   const tabKeys = ['path', 'name', 'dirty', 'kept', 'mode', 'binary', 'large', 'image', 'media', 'diskVersion'];
   const pageKeys = ['id', 'url', 'title', 'loading', 'canBack', 'canForward', 'native'];
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  // The host's screens in a snapshot's output: the size each was drawn at (remote-workspace.cjs snapshot).
+  const sizesOf = delta => new Map((Array.isArray(delta.drawn) ? delta.drawn : []).filter(Array.isArray).map(([id, cols, rows]) => [id, [cols, rows]]));
   const files = app.files;
   const terminal = app.terminal;
   const browser = app.browser;
@@ -60,11 +62,12 @@ export function createWorkspaceMirror(app) {
 
   async function updateTerminal(delta) {
     if (Array.isArray(delta.terms)) {
-      const output = new Map(delta.output || []);
+      const output = new Map(delta.output || []), drawn = sizesOf(delta);
       for (const tab of [...terminal.terms]) if (!delta.terms.some(t => t.ptyId === tab.ptyId)) terminal.remove(tab, false);
       for (const data of delta.terms) {
         let tab = terminal.terms.find(t => t.ptyId === data.ptyId);
-        if (!tab) tab = await terminal.add({ mirror: pick(data, ['ptyId', 'title', 'exited', 'claudeSession']), output: output.get(data.ptyId) });
+        // At this window's size once drawn, unless it watches the host (which keeps its own sizes).
+        if (!tab) tab = await terminal.add({ mirror: pick(data, ['ptyId', 'title', 'exited', 'claudeSession']), output: output.get(data.ptyId), size: drawn.get(data.ptyId), refit: !app.remote.viewing });
         else Object.assign(tab, pick(data, ['title', 'exited', 'claudeSession']));
       }
       terminal.terms.sort((a, b) => delta.terms.findIndex(t => t.ptyId === a.ptyId) - delta.terms.findIndex(t => t.ptyId === b.ptyId));
@@ -173,25 +176,31 @@ export function createWorkspaceMirror(app) {
       // Chat: on the PC in control the host's conversations take the place of its own; on the host,
       // those started from afar join its own. A host without Chat through Remote sends none: this
       // PC's own still step aside (their terminal IDs would reach the host's).
-      if (client && !restoring) await app.chat?.enterRemote(Array.isArray(delta.chats) ? delta.chats : [], delta.output);
+      if (client && !restoring) await app.chat?.enterRemote(Array.isArray(delta.chats) ? delta.chats : [], delta.output, sizesOf(delta));
       else if (!client && Array.isArray(delta.chats)) await app.chat?.adoptChats(delta.chats, delta.output, true);
       if (restoring) restorePages(delta);
       else if (client) openHostPages(delta);
     } finally { applying = false; }
   }
 
-  function flush() {
-    if (!local || applying || app.remote.mode !== 'remote') return inflight;
-    const now = snapshot();
-    const old = last;
-    last = now;
+  // What changed of this window since old (a snapshot), for the other side.
+  function changes(now, old) {
     const delta = {};
     for (const k of ['panels', 'selected', 'fileOrder', 'fileActive', 'terms', 'termActive', 'chats', 'chat', 'chatLook']) {
       if (!same(now[k], old?.[k])) delta[k] = now[k];
     }
     const previous = new Map((old?.files || []).map(t => [t.path, t]));
-    const changes = now.files.filter(t => !same(t, previous.get(t.path)));
-    if (changes.length) delta.files = changes;
+    const files = now.files.filter(t => !same(t, previous.get(t.path)));
+    if (files.length) delta.files = files;
+    return delta;
+  }
+
+  function flush() {
+    // Watching the host (it has control): this window follows it instead (followHost).
+    if (!local || applying || app.remote.mode !== 'remote' || app.remote.viewing) return inflight;
+    const now = snapshot();
+    const delta = changes(now, last);
+    last = now;
     if (!Object.keys(delta).length) return inflight;
     const call = bridge.view(delta);
     call.catch(error => {
@@ -242,11 +251,63 @@ export function createWorkspaceMirror(app) {
     }).catch(error => app.toast(error.message));
   }
 
-  setInterval(() => { if (local) flush(); }, 110);
+  // ---- control handed over within a session (3.1.2) ----
+  // On the host while it has control: its window as it changes, for the PC that handed control over
+  // to watch (remote-workspace.cjs hostView), all of it the first time; in order, one after another.
+  let hostLast = null, hostSending = Promise.resolve();
+  function hostFlush() {
+    if (app.remote?.mode !== 'viewed') { hostLast = null; return; }
+    if (applying) return;
+    const now = snapshot();
+    const delta = changes(now, hostLast);
+    hostLast = now;
+    if (Object.keys(delta).length) hostSending = hostSending.then(() => bridge.hostView(delta)).catch(() => {});
+  }
+  // The terminals at this window's own sizes, Claude Code drawing at them: on the host as it takes
+  // control, on the PC in control as it takes it back (and all of its view goes to the host again).
+  function ownSizes() {
+    for (const t of [...terminal.terms, ...terminal.background]) {
+      if (!t.ptyId || t.exited) continue;
+      terminal.fitNow(t);
+      window.cw.pty.resize(t.ptyId, t.term.cols, t.term.rows);
+    }
+  }
+  function taken(byHost) {
+    if (byHost) { hostLast = null; ownSizes(); return; }
+    last = null;
+    ready = ready.catch(() => {}).then(() => ownSizes());
+  }
+  // On the PC watching the host: the host's window as it changes, shown here, read-only.
+  async function followHost(delta) {
+    if (!local || app.remote.mode !== 'remote' || !app.remote.viewing || !delta || typeof delta !== 'object') return;
+    applying = true;
+    try {
+      if (delta.chatLook && typeof delta.chatLook === 'object') app.chat?.followLook(delta.chatLook);
+      if (delta.chat && typeof delta.chat === 'object') await app.chat?.follow(delta.chat);
+      if (Array.isArray(delta.panels) && !app.chatOn) {
+        for (const p of [...app.api.panels]) if (!delta.panels.includes(p.id)) p.api.close();
+        for (const panel of delta.panels) if (Object.hasOwn(app.ctrl, panel) && !app.api.getPanel(panel)) app.addPanel(panel, { mirror: true });
+      }
+      if (typeof delta.selected === 'string') app.api.getPanel(delta.selected)?.api.setActive();
+      updateFiles(delta);
+      await updateTerminal(delta);
+      if (Array.isArray(delta.chats)) await app.chat?.adoptChats(delta.chats, delta.output, false, sizesOf(delta));
+      // Its terminals at the host's sizes, as Claude Code draws them there.
+      for (const [id, cols, rows] of Array.isArray(delta.sizes) ? delta.sizes : []) {
+        const t = terminal.byPty(id);
+        if (t && [cols, rows].every(n => Number.isInteger(n) && n > 1) && (t.term.cols !== cols || t.term.rows !== rows)) t.term.resize(cols, rows);
+      }
+    } finally { applying = false; }
+  }
+  bridge.onHostView(delta => { ready = ready.catch(() => {}).then(() => followHost(delta)).catch(error => app.toast(error.message)); });
+
+  setInterval(() => { if (local) flush(); hostFlush(); }, 110);
   return {
-    snapshot, apply, flush, leave, ready: () => ready, browserPages, browser: browserDo,
+    snapshot, apply, flush, leave, ready: () => ready, browserPages, browser: browserDo, taken,
     // On the host: a conversation the PC in control just started (remote-workspace.cjs), taken in at once.
     adoptChat: chat => app.chat?.adoptChats([chat], []),
+    // Its terminals as they show here, for the PC in control to draw (terminal.js screens).
+    screens: ids => terminal.screens(ids),
     saved(path, text, revision) {
       const t = files.tabs.find(t => t.path === path);
       if (!t) return;

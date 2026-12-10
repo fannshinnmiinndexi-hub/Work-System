@@ -38,6 +38,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const { allows } = require('./phone-accounts.cjs');
 const { within, filesWithin, FILE_ARGS, readFits } = require('./confine.cjs');
+const { shownHistory } = require('./terminal-history.cjs');
 
 // A line closed because its account changed (closeAccount): phone-bridge.js says so.
 const ACCOUNT_CHANGED = 4001;
@@ -116,13 +117,16 @@ function mergeList(pc, phone, hidden) {
 //   view(record, method, ...args): window.__app.phoneHost[method](...args) in that window
 //   info(record): its app:info
 //   chatFolder(id): the folder a conversation runs in, or null (chat-sessions.cjs folderOf)
-//   sizes(record): [[ptyId, cols, rows]] of its terminals; history(record): [[ptyId, recent output]]
+//   sizes(record): [[ptyId, cols, rows]] of its terminals; history(record): [[ptyId, recent output, cut]]
 //   toWindow(record, channel, ...args): an event to that window's own page
 //   browser(record, args): its pages, for the phone (remote-browser.cjs action)
 function createPhoneLink(deps) {
   const sessions = new Set();
   const of = (record) => [...sessions].filter((s) => s.record === record);
   let seq = 0;
+  // What the phone draws a terminal it hasn't yet from: its output, or the PC's screen of it once that
+  // output was cut (terminal-history.cjs).
+  const history = (record, ids) => shownHistory(deps.history(record), ids, (cut) => deps.view(record, 'screens', cut));
 
   const limited = (s) => !s.auth.access.full;
   // A folder this phone may open (as text: the saved lists, a window's folder).
@@ -252,7 +256,7 @@ function createPhoneLink(deps) {
         // At the phone's size, which shows it now.
         const { cols, rows } = args[0] && typeof args[0] === 'object' ? args[0] : {};
         if (Number.isInteger(cols) && Number.isInteger(rows)) await deps.run(record, 'pty:resize', [t.id, cols, rows]);
-        return { ...t, output: deps.history(record).find(([id]) => id === t.id)?.[1] || '' };
+        return { ...t, output: (await history(record, [t.id])).output.get(t.id) || '' };
       }
       // A click on the phone's plan usage: the PC reads /usage as a click there would (src/phone.js
       // phoneHost usage); the reading reaches the phone with its next sync (cw.chat.usage).
@@ -340,11 +344,12 @@ function createPhoneLink(deps) {
     const have = new Set(known.filter(Number.isSafeInteger));
     const ids = new Set([...s.chats, ...terms.map((t) => t.ptyId)]);
     const missing = [...ids].filter((id) => !have.has(id));
-    const out = missing.length ? new Map(deps.history(s.record).filter(([id]) => missing.includes(id))) : new Map();
+    const { output, drawn } = missing.length ? await history(s.record, missing) : { output: new Map(), drawn: new Map() };
     const reply = {
       chats, terms,
-      output: [...ids].map((id) => [id, out.get(id) || '']),
+      output: [...ids].map((id) => [id, output.get(id) || '']),
       sizes: deps.sizes(s.record).filter(([id]) => ids.has(id)),
+      drawn: [...drawn].map(([id, [cols, rows]]) => [id, cols, rows]), // the size each screen in output was drawn at
       looking: Array.isArray(st?.looking) ? st.looking : [],
       now: Date.now(), // this PC's clock (chat.js hostClock)
     };
