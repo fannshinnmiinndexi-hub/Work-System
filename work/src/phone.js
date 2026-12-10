@@ -9,7 +9,8 @@ import { h, icon, iconButton, popupMenu } from './icons.js';
 // state: the conversations and panel terminals running here, and what changed of Chat's saved state
 // (cw.chat… in localStorage) since that phone last asked; getStore: one as it is here now; setStore: one changed on the phone, told to
 // this page as another window's change would be; adopt: a conversation the phone started, taken in
-// here at once; addTerm, closeTerm: a panel terminal opened or closed on the phone. Each phone also
+// here at once; addTerm, closeTerm: a panel terminal opened or closed on the phone; usage: a fresh plan
+// usage reading (a click on the phone's meter). Each phone also
 // says which conversations it shows while she looks at it, and hears which this window shows while
 // she looks here: neither alerts for what she is looking at on the other (chat.js notify).
 const shared = (k) => /^cw\.chat(\.|$)/.test(k) && k !== 'cw.chat.side';
@@ -66,6 +67,11 @@ export function phoneHost(app) {
     async addTerm() {
       const t = await app.terminal.add({ focus: false });
       return t?.ptyId ? { id: t.ptyId, title: t.title } : null;
+    },
+    // A fresh plan usage reading, asked from the phone (a click on its meter): read here as a click here
+    // would (chat.js refreshUsageLive); true once it came.
+    usage() {
+      return new Promise((resolve) => { if (!app.chat?.refreshUsageLive((ok) => resolve(!!ok), null, true)) resolve(false); });
     },
     closeTerm(ptyId) {
       const t = app.terminal.terms.find((x) => x.ptyId === ptyId);

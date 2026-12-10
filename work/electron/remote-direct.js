@@ -41,7 +41,7 @@ function attach(id, link, channel) {
     const data = event.data;
     if (typeof data !== 'string' || !data.length || (data[0] !== 'm' && data[0] !== 'e')) return close(id);
     link.incoming += data.slice(1);
-    if (link.incoming.length > MAX_FRAME) return close(id);
+    if (link.incoming.length > link.maxFrame) return close(id);
     if (data[0] === 'e') {
       const frame = link.incoming;
       link.incoming = '';
@@ -50,11 +50,14 @@ function attach(id, link, channel) {
   };
 }
 
-function create({ id, role, iceServers }) {
+// maxFrame: a larger frame for a link that needs one (Work Chat Android's: a picture attached on the
+// phone travels in one message, phone.cjs MAX_MESSAGE), and room in the queue for two of them.
+function create({ id, role, iceServers, maxFrame }) {
   if (links.has(id)) return;
   let pc;
   try { pc = new RTCPeerConnection({ iceServers }); } catch { emit(id, 'closed'); return; }
-  const link = { pc, channel: null, out: [], queued: 0, incoming: '', pending: [] };
+  const max = Number.isSafeInteger(maxFrame) && maxFrame > MAX_FRAME ? Math.min(maxFrame, 64 * 1024 * 1024) : MAX_FRAME;
+  const link = { pc, channel: null, out: [], queued: 0, incoming: '', pending: [], maxFrame: max, maxQueued: Math.max(MAX_QUEUED, 2 * max) };
   links.set(id, link);
   pc.onicecandidate = event => { if (event.candidate) emit(id, 'signal', { candidate: event.candidate.toJSON() }); };
   pc.onconnectionstatechange = () => { if (pc.connectionState === 'failed' || pc.connectionState === 'closed') close(id); };
@@ -99,7 +102,7 @@ function send({ id, frame }) {
     link.out.push(chunk);
     link.queued += chunk.length;
   }
-  if (link.queued > MAX_QUEUED) return close(id);
+  if (link.queued > link.maxQueued) return close(id);
   pump(link);
 }
 

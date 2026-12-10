@@ -246,3 +246,7 @@ Fangxin said every dream lasted too long. A dream's stability now starts at half
 ## 2026-12-07: The shipped files name no one (version 0.6.15)
 
 For Work System 3.0, which other people install: this history, which tells the owner's own story, stays in the repository and is no longer copied into each memory (`scripts/memory-payload.json`). The design notes no longer name her, the README no longer points to a folder on her PC, and the guide's example person is made up. No code changed. An undated note for 0.6.10 sat above this history's introduction; it said: journal memory-log appends so interrupted updates roll back to the previous committed boundary on reopen, with the existing JSONL format and hash chain still readable.
+
+## 2026-12-10: Other agents' messages aren't the user's (version 0.6.16)
+
+Fangxin saw a deep research's subagent reports in Work Chat as messages she had sent. The records had the same gap: a turn Claude Code marks as another agent's (`origin.kind` "peer" or "coordinator") was kept as the user's, and so were the tags such messages come in (`agent-message`, `cross-session-message`, `teammate-message`, `channel`). Those turns are now skipped and the tags dropped, with three more harness tags (`tools-used-before-summary`, `previous-conversation`, `fork-boilerplate`). The agent's next reply still says what it took from them. Tests: `tests/test_other_agents.py`.

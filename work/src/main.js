@@ -5,6 +5,7 @@ import { createDockview, themeLight } from 'dockview-core/dist/dockview-core.js'
 import { h, icon, iconButton, leave } from './icons.js';
 import { FilesPanel } from './panels/files.js';
 import { TerminalPanel } from './panels/terminal.js';
+import { resolvePath } from './chat/paths.js';
 import { BrowserPanel } from './panels/browser.js';
 import { RemoteUI } from './remote/remote.js';
 import { createWorkspaceMirror } from './remote/workspace.js';
@@ -186,10 +187,27 @@ class App {
   get workName() { return this.info?.remoteOnly ? 'Work Remote' : 'Work'; }
 
   switchView() {
-    if (this.info?.remoteOnly && this.remote.mode !== 'remote' && !this.chatOn) return this.toast('Work Chat is here only while you are connected to your home PC.');
     if (this.info?.phone) return this.toast('Work is on the PC. The phone has Work Chat.');
-    if (!this.chatOn && this.info && !this.info.argTray && !this.info.argRemote) return this.toast('Work Chat isn’t available in a temporary Work window. Open it with chat or from Start.');
+    const no = this.chatOn ? null : this.noChat();
+    if (no) return this.toast(no);
     this.setChat(!this.chatOn);
+  }
+
+  // Why Work Chat can't open in this window, or null.
+  noChat() {
+    if (this.info?.remoteOnly && this.remote.mode !== 'remote') return 'Work Chat is here only while you are connected to your home PC.';
+    if (this.info && !this.info.phone && !this.info.argTray && !this.info.argRemote) return 'Work Chat isn’t available in a temporary Work window. Open it with chat or from Start.';
+    return null;
+  }
+
+  // The Claude Code manager's Launch in UI: Work Chat, a new conversation with its ticks.
+  launchInChat(config) {
+    if (!this.chatOn) {
+      const no = this.noChat();
+      if (no) throw new Error(no);
+      this.setChat(true);
+    }
+    this.chat.startWith(config);
   }
 
   setChat(on) {
@@ -453,6 +471,89 @@ class App {
       if (name === 'browser' && !this.browser.mirroring) this.browser.ensureOne?.(undefined, false); // the host's own when mirroring
     } else this.closePanel(name);
     return { panel: name, showing: showing() };
+  }
+
+  // An agent's work_open_file (agent-bridge.cjs): a file in Files (at its line), a folder in the tree.
+  async agentOpen(raw, line) {
+    const r = resolvePath(raw, this.files.root || this.workspace, this.info?.home);
+    if (!r) throw new Error('No folder to find a relative path in: give the whole path.');
+    const [kind] = await window.cw.fs.kinds([r.path]);
+    if (!kind) throw new Error('Nothing at ' + r.path);
+    this.agentPanel('files', 'open');
+    const F = this.files;
+    const root = F.root || '';
+    const inside = root && (r.path.toLowerCase() === root.toLowerCase() || r.path.toLowerCase().startsWith(root.toLowerCase().replace(/[\\/]$/, '') + F.sep));
+    const p = inside ? root + r.path.slice(root.length) : r.path; // the tree's own spelling
+    if (kind === 'dir') {
+      if (!inside) throw new Error('That folder is outside Work’s folder (' + root + '); Files shows only that one.');
+      F.showSidebar?.(true);
+      if (F.filter?.value) { F.filter.value = ''; await F.refreshTree(); }
+      if (p.length > root.length) { F.expanded.add(p); await F.revealInTree(p); }
+      return { opened: p, kind: 'folder' };
+    }
+    await F.openFile(p, line || r.line || undefined);
+    if (inside) F.revealInTree(p);
+    return { opened: p, kind: 'file', line: line || r.line || null };
+  }
+
+  // An agent's work_terminal (agent-bridge.cjs): Work's terminal panel, used where she sees it. Claude
+  // Code's own terminals (Chat's, the manager's) aren't among its tabs.
+  async agentTerminal({ op, tab, command, wait, lines }) {
+    const T = this.terminal;
+    const tabs = () => T.terms.filter((t) => !t.claudeSession);
+    const describe = () => tabs().map((t, i) => ({ index: i, title: t.title, active: T.active === t, running: !!t.ptyId && !t.exited }));
+    const tail = (t, n) => {
+      const b = t.term.buffer.active, out = [];
+      for (let i = Math.max(0, b.length - Math.max(n, 1) - 200); i < b.length; i++) out.push(b.getLine(i)?.translateToString(true) ?? '');
+      while (out.length && !out.at(-1).trim()) out.pop();
+      return out.slice(-n).join('\n');
+    };
+    const pick = () => {
+      const list = tabs();
+      if (tab != null) { if (!list[tab]) throw new Error(`No tab ${tab}: there are ${list.length}.`); return list[tab]; }
+      return list.includes(T.active) ? T.active : list.at(-1) || null;
+    };
+    const ready = async (t, ms = 15000) => { // its shell up: a pty, its first output, then a quiet moment
+      const end = Date.now() + ms;
+      while (Date.now() < end && !(t.ptyId && t.lastData && Date.now() - t.lastData > 300)) await new Promise((r) => setTimeout(r, 100));
+      if (!t.ptyId) throw new Error('The terminal did not start.');
+    };
+    const opened = async () => { this.agentPanel('terminal', 'open'); const t = tabs().at(-1) || await T.add({ focus: false }); await ready(t); return t; };
+    if (op === 'list') return { tabs: describe() };
+    if (op === 'new') {
+      const before = T.terms.length;
+      this.agentPanel('terminal', 'open'); // a panel opened empty gets its first tab: that one
+      const t = T.terms.length > before ? T.terms.at(-1) : await T.add({ focus: false });
+      await ready(t);
+      return { tab: tabs().indexOf(t), tabs: describe() };
+    }
+    if (op === 'close') {
+      const t = pick();
+      if (!t) throw new Error('No terminal tab to close.');
+      T.remove(t);
+      return { tabs: describe() };
+    }
+    if (op === 'read') {
+      const t = pick();
+      if (!t) throw new Error('No terminal tab: run a command or open one with new.');
+      return { tab: tabs().indexOf(t), quietFor: Math.round((Date.now() - (t.lastData || 0)) / 100) / 10, output: tail(t, lines) };
+    }
+    // run
+    let t = pick();
+    if (!t) t = await opened();
+    else { this.agentPanel('terminal', 'open'); await ready(t); }
+    if (t.exited) throw new Error('That tab\'s shell has ended: open a new one.');
+    if (T.active !== t) T.activate(t, false);
+    const sent = Date.now();
+    window.cw.pty.write(t.ptyId, command + '\r');
+    const end = sent + wait * 1000;
+    let quiet = false;
+    while (Date.now() < end) {
+      await new Promise((r) => setTimeout(r, 150));
+      if (t.exited) break;
+      if ((t.lastData || 0) > sent && Date.now() - t.lastData > 1000) { quiet = true; break; }
+    }
+    return { tab: tabs().indexOf(t), stillPrinting: !quiet && !t.exited, ended: !!t.exited, output: tail(t, lines) };
   }
 
   openInBrowser(url) {

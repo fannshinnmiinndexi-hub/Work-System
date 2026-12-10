@@ -354,6 +354,24 @@ function createManager({ workData, home = os.homedir(), modes = path.join(home, 
         && Object.entries(skills).every(([id, s]) => base.skills[id] === s)) };
   }
 
+  // A launch from Chat whose ticks no longer match this folder's lists (her report: "Not sent: Invalid
+  // or stale tools selection. Reopen the manager."): Chat keeps the modes it loaded for the window's
+  // folder, so a conversation in another folder (its project MCP servers, skills), or a plugin or MCP
+  // server added or removed since, sent a list this folder doesn't have. Claude Code starts anyway: a
+  // saved mode (raw.saved, Chat's modeFor) as the mode is now here; ticks of her own with those that
+  // still exist.
+  function current(raw, data) {
+    const { catalog, presets } = data;
+    const p = raw.saved === true && presets.find(x => x.id === raw.preset);
+    const has = (list, id) => typeof id === 'string' && list.some(x => x.id === id);
+    const keep = (key, list) => (Array.isArray(raw[key]) ? raw[key] : []).filter(id => has(list, id));
+    if (!p) return { ...raw, tools: keep('tools', catalog.tools), mcp: keep('mcp', catalog.mcp), plugins: keep('plugins', catalog.plugins) };
+    const all = (v, list) => (v === '*' ? list.map(x => x.id) : (Array.isArray(v) ? v : []).filter(id => has(list, id)));
+    const skills = Object.fromEntries(catalog.skills.map(({ id }) => [id, p.skills === '*' ? 'on' : (p.skills?.[id] || 'off')]));
+    return { ...raw, tools: all(p.tools, catalog.tools), mcp: all(p.mcp, catalog.mcp), plugins: all(p.plugins, catalog.plugins), skills,
+      prompt: p.prompt, model: p.model || raw.model || 'Default' };
+  }
+
   function filesFor(config, data, dir, preset, persistent = false, write = writeNew) {
     const settings = config.inheritSettings ? undefined : path.join(dir, 'settings.json');
     const lean = data.lean.find(m => m.id === preset);
@@ -388,7 +406,12 @@ function createManager({ workData, home = os.homedir(), modes = path.join(home, 
   // account 'claudee': Claude Code runs on that profile (CLAUDE_CONFIG_DIR), as a claudee command does.
   function prepareLaunch(raw, cwd, alertHelper, session) {
     const data = snapshot(cwd);
-    const config = normalize(raw, data);
+    let config;
+    try { config = normalize(raw, data); }
+    catch (error) {
+      if (!session || !/^Invalid or stale /.test(error.message)) throw error;
+      config = normalize(current(raw, data), data);
+    }
     // Chat's Model setting on DeepSeek: the mode runs as its DeepSeek command would (the shim's
     // environment, from DEEPSEEK_API_KEY; Work never reads the key).
     if (session?.provider === 'deepseek') config.deepseek = true;

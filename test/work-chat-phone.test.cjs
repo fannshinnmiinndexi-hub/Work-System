@@ -114,16 +114,31 @@ test('Chat on the phone: the PC’s Chat, in step, both used at once', { timeout
     assert.equal(String(await picked).toLowerCase(), folder.toLowerCase());
     assert.equal(await phone.evaluate(() => document.body.classList.contains('phone')), true);
     assert.equal(await phone.evaluate(() => window.isSecureContext), true, 'Over https the phone’s page is a secure one.');
+    // Work Remote's direct link (her ask, 2026-12-10): the line moves onto a WebRTC data channel once it
+    // opens, and what goes after (this whole test) goes there.
+    await until(() => phone.evaluate(() => window.__phoneLink?.() === 'direct'), 'The phone did not move onto the direct link.', 20000);
     assert.equal((await phone.evaluate(() => window.__app.workspace)).toLowerCase(), folder.toLowerCase(), 'The phone is not on the PC window’s folder.');
     if (shots) await phone.screenshot({ path: path.join(shots, '1-home.png') });
 
     // A message from the phone: Claude Code starts on the PC, once, in the folder; the reply shows on
     // the phone, and the PC's Chat has the conversation too, with its terminal.
+    // Its Claude Code at the PC's size from its first output (her 2026-12-10 report: a resume from the phone
+    // drew 119 wide in 80 columns, and Chat never found its box): the launch's answer carries the size.
+    await phone.evaluate(() => {
+      const real = window.cw.claudeManager.launch;
+      window.cw.claudeManager.launch = async (...a) => { const r = await real(...a); window.__launched = r; return r; };
+    });
     await phone.locator('.chat-home .chat-input').fill('Hello from the phone');
     await phone.locator('.chat-home .chat-input').press('Enter');
     const id = await until(() => phone.evaluate(() => window.__app.chat.current?.id), 'No conversation started on the phone.');
     await until(() => phone.evaluate(() => window.__app.chat.current?.t.entries.some((e) => e.kind === 'agent' && /Fake reply to: Hello from the phone/.test(e.text))),
       'The reply did not reach the phone.', 40000);
+    const launched = await phone.evaluate(() => window.__launched);
+    assert.ok(Array.isArray(launched?.size) && launched.size.length === 2, 'The launch did not answer with the PC’s size: ' + JSON.stringify(launched));
+    assert.deepEqual(await phone.evaluate((pty) => { const t = window.__app.terminal.byPty(pty); return [t.term.cols, t.term.rows]; }, launched.id), launched.size,
+      'The phone’s terminal is not at the PC’s size.');
+    const pcSize = await pc.evaluate((id) => { const t = window.__app.chat.sessions.get(id)?.term; return t && [t.term.cols, t.term.rows]; }, id);
+    assert.deepEqual(launched.size, pcSize, 'The launch answered another size than the PC’s Chat gave it.');
     const runs = fs.readFileSync(fakeLog, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((r) => r.args.includes(id));
     assert.equal(runs.length, 1, 'Claude Code started once, on the PC');
     assert.equal(runs[0].cwd.toLowerCase(), folder.toLowerCase());
@@ -139,6 +154,23 @@ test('Chat on the phone: the PC’s Chat, in step, both used at once', { timeout
     await until(() => phone.evaluate(() => window.__app.chat.current?.t.entries.some((e) => e.kind === 'agent' && /Fake reply to: And from the PC/.test(e.text))),
       'What was sent on the PC did not show on the phone.', 40000);
     assert.equal(fs.readFileSync(fakeLog, 'utf8').trim().split('\n').filter((l) => l.includes(id)).length, 1, 'A second Claude Code started for the conversation.');
+    // The PC's clock behind the phone's (her report, 2026-12-10: the PC 25 s behind, and a reply done
+    // there stayed "working" on the phone): the phone puts the transcript's times on its own clock.
+    {
+      // Each read brings the PC's time (main.cjs chat:read): same clock here, no gap.
+      await until(() => phone.evaluate(() => !!window.__app.chat.clock), 'The phone never had the PC’s time.');
+      assert(Math.abs(await phone.evaluate(() => window.__app.chat.skew)) < 3000, 'Same clock, no gap.');
+      // The PC 30 s behind: a turn that ended a second after now, by the PC, ended a second after now here.
+      const seen = await phone.evaluate(() => {
+        const c = window.__app.chat, kept = c.clock, now = Date.now();
+        try {
+          c.clock = null;
+          c.hostClock(now - 30000, now - 40, now);
+          return [Math.round(c.skew / 1000), Math.round((c.localTime(new Date(now - 30000 + 1000).toISOString()) - now) / 1000)];
+        } finally { c.clock = kept; }
+      });
+      assert.deepEqual(seen, [-30, 1]);
+    }
     if (shots) await phone.screenshot({ path: path.join(shots, '2-conversation.png') });
     // Her messages (her ask: the outline the PC has at the left; then "the outline is ugly"): a round
     // button at the conversation's right edge, above the box; the list a sheet from the bottom.
@@ -515,6 +547,10 @@ test('Chat on the phone: the PC’s Chat, in step, both used at once', { timeout
       await until(() => pc.evaluate((id) => { const c = window.__app.chat, S = c.sessions.get(id); return S && c.ranAt(S) === 'xhigh'; }, id), 'The PC did not get the effort the phone kept.');
       // The line to the PC is compressed (phone.cjs, permessage-deflate).
       assert.equal(await phone.evaluate(() => window.cw.phone.compressed()), true, 'The phone’s line is not compressed.');
+      // A click on the phone's plan usage reads it anew, by the PC (her ask, 2026-12-10: on the phone it did nothing).
+      const fresh = await phone.evaluate(() => new Promise((r) => { if (!window.__app.chat.refreshUsageLive((ok) => r(ok), null, true)) r('not asked'); }));
+      assert.equal(fresh, true, 'The phone’s click got no reading from the PC.');
+      assert.deepEqual(await phone.evaluate(() => [window.__app.chat.usage?.fiveHour?.used, window.__app.chat.usage?.weekly?.used]), [23, 41]);
     }
 
     // Android closed the app in the background; opened again (start.html: the app's page, no place),

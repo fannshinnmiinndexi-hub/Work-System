@@ -27,11 +27,15 @@ const zlib = require('node:zlib');
 const crypto = require('node:crypto');
 const { makeCert, fingerprintOf } = require('./phone-cert.cjs');
 const pair = require('./phone-pair.cjs');
+const { cleanSignal, DIRECT_WAIT } = require('./remote-service.cjs');
 
 const PORT = 8871;
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 const MAX_MESSAGE = 48 * 1024 * 1024; // a picture attached on the phone travels as base64 in one message
 let server = null, port = 0, code = '', key = '', seed = '', tls = null, fp = '', apkPath = '', version = '', appDir = '', link = null, join = null;
+// Work Remote's direct links (remote-direct.cjs) and the STUN servers its Connection settings give, or
+// null when this PC takes no direct links (main.cjs).
+let direct = null, directStun = () => null;
 const sockets = new Set(); // the WebSockets
 const conns = new Set();   // every connection, ended when Work Chat Android goes off
 const SECRET = /^[0-9a-f]{32}$/;
@@ -303,8 +307,25 @@ function upgrade(req, socket) {
   sockets.add(socket);
   let buf = Buffer.alloc(0), parts2 = [], packed = false, closed = false, session = null, alive = Date.now();
   const queue = []; // messages that came before the session was ready
+  // The direct link, Work Remote's way (remote-service.cjs tryDirect). This socket reaches the PC
+  // straight on the same Wi-Fi only if Windows Firewall lets Work in on it; else, and away from home,
+  // it comes through EasyTier, through shared nodes when no direct way is found (her phone on its
+  // own hotspot, 2026-12-10: about 70 KB/s, a conversation's 1 MB in 5.5 s). So, once signed in, the
+  // phone offers a WebRTC data channel, its signals on this socket; started from both ends, it gets
+  // through where a connection to this port can't. Once it opens, each side sends 'switch' here and
+  // everything after it there; what comes there waits until this socket's 'switch' is read, so the
+  // order holds. One that doesn't open in DIRECT_WAIT is dropped and the phone stays on this socket;
+  // one that closes after the switch ends the line (4002), and the phone connects again.
+  let attempt = null, dc = null, opened = false, switchedIn = false, held = [], heldBytes = 0, wait = null;
   const peer = {
-    send(obj) { if (!closed && !socket.destroyed) socket.write(frame(JSON.stringify(obj), deflate)); },
+    send(obj) {
+      if (closed || socket.destroyed) return;
+      const text = JSON.stringify(obj);
+      if (dc) dc.send(text).catch(() => finish(4002));
+      else socket.write(frame(text, deflate));
+    },
+    // 'direct' once this side's messages go on the direct link (the tests, Settings).
+    get link() { return dc ? 'direct' : 'socket'; },
     event(ch, args) { peer.send({ t: 'event', ch, args }); },
     // code: why, for the phone to say (4001: its account changed on the PC); none, a plain close.
     close(code) { finish(code); },
@@ -314,6 +335,10 @@ function upgrade(req, socket) {
     closed = true;
     sockets.delete(socket);
     clearInterval(ping);
+    clearTimeout(wait);
+    const a = attempt;
+    attempt = null; dc = null;
+    a?.close();
     try { session?.close(); } catch {}
     const why = Number.isInteger(code) && code >= 4000 && code < 5000 ? Buffer.from([code >> 8, code & 0xff]) : Buffer.alloc(0);
     if (!socket.destroyed) { try { socket.end(Buffer.concat([Buffer.from([0x88, why.length]), why])); } catch {} socket.destroy(); }
@@ -327,12 +352,67 @@ function upgrade(req, socket) {
     let m;
     try { m = JSON.parse(text); } catch { return; }
     if (!session) { queue.push(m); return; }
+    if (m.t === 'rtc') return rtc(m.data);
+    if (m.t === 'switch') return switchIn();
     if (m.t === 'call' && Number.isSafeInteger(m.id) && typeof m.ch === 'string') {
       try { peer.send({ t: 'reply', id: m.id, value: await session.call(m.ch, Array.isArray(m.args) ? m.args : []) ?? null }); }
       catch (e) { peer.send({ t: 'reply', id: m.id, error: String(e?.message || e) }); }
     } else if (m.t === 'send' && typeof m.ch === 'string') {
       Promise.resolve().then(() => session.call(m.ch, Array.isArray(m.args) ? m.args : [])).catch(() => {});
     }
+  }
+  // A signal from the phone, or the end of its attempt.
+  function rtc(data) {
+    if (dc) return;
+    if (data?.end || data?.refuse) { const a = attempt; attempt = null; clearTimeout(wait); a?.close(); return; }
+    const clean = cleanSignal(data);
+    if (!clean) return;
+    if (!attempt) {
+      const stun = direct ? directStun() : null;
+      if (!stun) { peer.send({ t: 'rtc', data: { refuse: true } }); return; }
+      tryDirect(stun);
+    }
+    attempt?.signal(clean);
+  }
+  function tryDirect(stun) {
+    opened = false;
+    const a = attempt = direct.open({
+      role: 'answer', iceServers: stun.map((s) => ({ urls: 'stun:' + s })), maxFrame: MAX_MESSAGE,
+      onSignal: (data) => { const clean = cleanSignal(data); if (clean && !dc && attempt === a) peer.send({ t: 'rtc', data: clean }); },
+      onOpen: () => {
+        if (attempt !== a || closed || opened) return;
+        opened = true;
+        clearTimeout(wait);
+        peer.send({ t: 'switch' }); // the last message on the socket
+        dc = a;
+      },
+      onMessage: (text) => {
+        if (attempt !== a) return;
+        alive = Date.now();
+        if (switchedIn) return message(text);
+        held.push(text);
+        if (held.length > 4096 || (heldBytes += text.length) > MAX_MESSAGE) finish(4002);
+      },
+      onClose: () => {
+        clearTimeout(wait);
+        if (attempt !== a) return;
+        attempt = null;
+        if (dc === a || opened) finish(4002);
+      },
+    });
+    wait = setTimeout(() => {
+      if (opened || attempt !== a) return;
+      attempt = null;
+      a.close();
+      peer.send({ t: 'rtc', data: { end: true } });
+    }, DIRECT_WAIT);
+    wait.unref?.();
+  }
+  function switchIn() {
+    if (switchedIn) return;
+    switchedIn = true;
+    heldBytes = 0;
+    for (const text of held.splice(0)) message(text);
   }
   socket.on('data', (chunk) => {
     alive = Date.now();
@@ -374,7 +454,8 @@ function upgrade(req, socket) {
   Promise.resolve(link.connect(peer, { folder: url.searchParams.get('folder') || '', token: url.searchParams.get('t') || '' })).then((s) => {
     if (closed) { s.close(); return; }
     session = s;
-    peer.send({ t: 'hello', ...s.hello });
+    const stun = direct ? directStun() : null; // the direct link the phone may offer (tryDirect)
+    peer.send({ t: 'hello', ...s.hello, direct: stun ? { stun } : undefined });
     for (const m of queue.splice(0)) message(JSON.stringify(m));
   }, (e) => { peer.send({ t: 'fail', error: String(e?.message || e), ...(e?.code === 'sign-in' ? { signIn: true } : {}) }); finish(); });
 }
@@ -405,13 +486,15 @@ function listen(p) {
   });
 }
 
-// opts: { apk, version, code, seed, tls, app, link, join }. code, seed and tls ({ key, cert }): the
+// opts: { apk, version, code, seed, tls, app, link, join, direct, directStun }. direct and directStun: the
+// direct link's helper (remote-direct.cjs) and its STUN servers, or null for none (Work Remote's settings). code, seed and tls ({ key, cert }): the
 // ones she has paired with before (kept by main), else new ones; the key comes from the seed. app: Work's renderer folder; link: main's
 // side of Chat (connect); join: what the phone needs to join this PC's network from elsewhere
 // (phone-network.cjs), for the QR code, or null. port: the one she paired on (the pair code carries it),
 // tried first so a restart keeps it; else 8871, then the next few ports if one is taken.
 async function start(opts = {}) {
   apkPath = opts.apk || apkPath; version = opts.version || version;
+  if (opts.direct) { direct = opts.direct; directStun = typeof opts.directStun === 'function' ? opts.directStun : () => []; }
   appDir = opts.app || appDir; link = opts.link || link;
   if ('join' in opts) join = opts.join;
   if (server) return status();

@@ -127,7 +127,8 @@ async function run() {
     assert.equal(await manager.getByRole('button', { name: '+ New', exact: true }).isDisabled(), true);
     await assert.rejects(moved.evaluate(() => window.cw.claudeManager.createPrompt({ id: 'test-only' })), /preview/);
     await manager.getByRole('button', { name: 'minimal', exact: true }).click();
-    await manager.getByRole('button', { name: 'Launch', exact: true }).click();
+    assert.equal(await manager.getByRole('button', { name: 'Launch in UI', exact: true }).count(), 1, 'The terminal’s manager offers Launch in UI too.');
+    await manager.getByRole('button', { name: 'Launch in terminal', exact: true }).click();
     await until(() => moved.evaluate(() => window.__app.terminal.active?.exited), 'Claude stub did not exit in its tab.');
     const probe = await until(() => moved.evaluate(() => {
       const panel = window.__app.terminal;

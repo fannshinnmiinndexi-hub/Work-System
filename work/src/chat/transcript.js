@@ -12,6 +12,8 @@
 //   image     an image she attached: { src }
 //   agent     a reply, Markdown
 //   thinking  the agent's thinking, folded
+//   peer      a message to Claude from another agent, not from her: a subagent's report, another
+//             session's or a teammate's message, a channel's ({ from, label }), folded
 //   tool      { id, name, input, result: null | { text, isError, images } }
 //   note      a line from the harness, such as "Interrupted"
 
@@ -21,12 +23,57 @@ const DROP_TAGS = new Set([
   'command-message', 'command-args', 'command-contents', 'bash-stdout', 'bash-stderr',
   'ide_opened_file', 'ide_selection', 'ide_diagnostics', 'user-prompt-submit-hook',
   'task-notification', 'side-sessions-event', 'ci-monitor-event', 'user-memory-input',
+  'tools-used-before-summary', 'previous-conversation', 'fork-boilerplate',
 ]);
+// Messages to Claude from other agents, in her turn's place (her 2026-12-10 report: a deep
+// research's subagent reports showed as messages she sent). Newer Claude Code also marks them by
+// origin (peerEntry); these tags catch older lines and ones without it.
+//   <agent-message from="a1b3…">           a subagent's hand-back (its report)
+//   <cross-session-message from="…" from-name="…">  another Claude Code session
+//   <teammate-message teammate_id="…">     a teammate in an agent team
+//   <channel source="…">                   a channel (an MCP server pushing events)
+const PEER_TAGS = new Set(['agent-message', 'cross-session-message', 'teammate-message', 'channel']);
 const INTERRUPTED = new Map([
   ['[Request interrupted by user]', 'Interrupted'],
   ['[Request interrupted by user for tool use]', 'Interrupted'],
 ]);
-const TAG = /<([A-Za-z][\w-]*)(?:\s[^<>]*)?>([\s\S]*?)<\/\1(?:\s[^<>]*)?>/g;
+const TAG = /<([A-Za-z][\w-]*)(\s[^<>]*)?>([\s\S]*?)<\/\1(?:\s[^<>]*)?>/g;
+const attr = (attrs, name) => new RegExp(`\\s${name}="([^"]*)"`).exec(attrs || '')?.[1] || '';
+
+// A subagent's hand-back starts with Claude Code's frame for Claude ("[Subagent hand-back] The text
+// below is the final report… The report follows:") and indents the report: only the report shows.
+function peerText(body) {
+  const t = newlines(body).replace(/^\n+|\n+$/g, '');
+  const m = /^\[Subagent hand-back\][^\n]*\n([\s\S]*)$/.exec(t);
+  if (!m) return t;
+  const lines = m[1].split('\n');
+  return (lines.every((l) => !l || l.startsWith('  ')) ? lines.map((l) => l.slice(2)) : lines).join('\n').trim();
+}
+
+// Who a peer message is from, by its tag: the label Chat shows on its fold.
+function peerLabel(tag, attrs, name) {
+  if (tag === 'agent-message') { const t = name || attr(attrs, 'from'); return t ? `Report from ${t}` : 'Report from an agent'; }
+  if (tag === 'cross-session-message') return `Message from ${name || attr(attrs, 'from-name') || 'another session'}`;
+  if (tag === 'teammate-message') return `Message from ${name || attr(attrs, 'teammate_id') || 'a teammate'}`;
+  if (tag === 'channel') return `From ${name || attr(attrs, 'source') || 'a channel'}`;
+  return `Message from ${name || 'an agent'}`;
+}
+
+// A whole message from another agent, by its origin (Claude Code 2.1.3xx: { kind: 'peer', name,
+// from, handbackReportText }; 'coordinator' for a coordinator's): entries for it, or null when it's hers.
+function peerEntries(origin, text) {
+  if (!origin || typeof origin !== 'object' || !origin.kind || origin.kind === 'human' || origin.kind === 'task-notification') return null;
+  const name = typeof origin.name === 'string' ? origin.name.trim() : '';
+  const out = [];
+  for (const m of newlines(text || '').matchAll(TAG)) {
+    if (PEER_TAGS.has(m[1])) out.push({ kind: 'peer', label: peerLabel(m[1], m[2], name), text: m[1] === 'agent-message' && typeof origin.handbackReportText === 'string' ? origin.handbackReportText.trim() : peerText(m[3]) });
+  }
+  if (!out.length) {
+    const t = typeof origin.handbackReportText === 'string' ? origin.handbackReportText : peerText(String(text || '').replace(TAG, (w, tag) => (DROP_TAGS.has(tag) ? '' : w)));
+    if (t.trim()) out.push({ kind: 'peer', label: origin.kind === 'coordinator' ? 'Message from the coordinator' : peerLabel('', '', name), text: t.trim() });
+  }
+  return out;
+}
 
 const newlines = (s) => s.replace(/\r\n?/g, '\n');
 const ANSI = /\x1b\[[0-9;?]*[A-Za-z]/g;
@@ -104,7 +151,7 @@ export function splitUserText(text) {
   };
   let pos = 0;
   for (const m of text.matchAll(TAG)) {
-    const [whole, tag, body] = m;
+    const [whole, tag, attrs, body] = m;
     typed += text.slice(pos, m.index);
     pos = m.index + whole.length;
     if (tag.startsWith('pasted_content')) {
@@ -119,6 +166,10 @@ export function splitUserText(text) {
     } else if (tag === 'bash-input') {
       flush();
       parts.push(['command', '! ' + body.trim()]);
+    } else if (PEER_TAGS.has(tag)) {
+      flush();
+      const t = peerText(body);
+      if (t) parts.push(['peer', t, peerLabel(tag, attrs, '')]);
     } else if (!DROP_TAGS.has(tag)) {
       typed += whole; // an unknown tag stays as typed: she may write markup herself
     }
@@ -267,17 +318,26 @@ export class Transcript {
     const a = obj.attachment;
     // With a picture, its prompt is a list of blocks (text, image), not a string: read both (her
     // 2026-12-04 message with a screenshot, sent while Claude worked, stayed at "Sending…" for good).
+    // Another agent's message, queued for Claude's next step the way hers are: not hers.
+    if (obj.type === 'attachment' && !obj.isSidechain && a?.type === 'queued_command' && a.commandMode !== 'task-notification') {
+      const text = typeof a.prompt === 'string' ? a.prompt : Array.isArray(a.prompt) ? a.prompt.filter((b) => b?.type === 'text').map((b) => b.text).join('\n') : '';
+      const peers = peerEntries(a.origin, text);
+      if (peers) {
+        for (const p of peers) { const e = { ...p, ts: a.timestamp || obj.timestamp || '', uuid: obj.uuid || '' }; this.entries.push(e); added.push(e); }
+        return;
+      }
+    }
     if (obj.type === 'attachment' && !obj.isSidechain && a?.type === 'queued_command' && a.commandMode === 'prompt' && (typeof a.prompt === 'string' || Array.isArray(a.prompt))) {
       const ts = a.timestamp || obj.timestamp || '';
       const parts = typeof a.prompt === 'string' ? [{ type: 'text', text: a.prompt }] : a.prompt;
       const out = [];
       for (const b of parts) {
-        if (b?.type === 'text' && typeof b.text === 'string') for (const [kind, text] of splitUserText(b.text)) out.push({ kind, text });
+        if (b?.type === 'text' && typeof b.text === 'string') for (const [kind, text, label] of splitUserText(b.text)) out.push(kind === 'peer' ? { kind, text, label } : { kind, text });
         else if (b?.type === 'image') { const src = imageSrc(b); if (src) out.push({ kind: 'image', src }); }
       }
       if (!out.some((e) => e.kind !== 'note' && (e.src || e.text?.trim()))) return;
-      meta.lastUser = ts || meta.lastUser;
-      for (const p of out) { const e = { ...p, ts, uuid: obj.uuid || '', mid: true }; this.entries.push(e); added.push(e); }
+      if (out.some((e) => e.kind !== 'peer' && e.kind !== 'note')) meta.lastUser = ts || meta.lastUser;
+      for (const p of out) { const e = { ...p, ts, uuid: obj.uuid || '', ...(p.kind === 'peer' ? {} : { mid: true }) }; this.entries.push(e); added.push(e); }
       return;
     }
     // A background task that ended while Claude worked: its notification goes to Claude with the
@@ -323,6 +383,10 @@ export class Transcript {
 
     if (obj.type === 'user') {
       const blocks = typeof content === 'string' ? [{ type: 'text', text: content }] : Array.isArray(content) ? content : [];
+      // Another agent's message as a turn of its own (by origin): not hers.
+      const peers = blocks.some((b) => b?.type === 'tool_result') ? null
+        : peerEntries(obj.origin, blocks.filter((b) => b?.type === 'text').map((b) => b.text || '').join('\n'));
+      if (peers) { for (const p of peers) push({ ...p, ...base }); taskEnds(blocks.filter((b) => b?.type === 'text').map((b) => b.text || '').join('\n'), meta, push, base); return; }
       for (const b of blocks) {
         if (b?.type === 'tool_result') {
           const tool = this.tools.get(b.tool_use_id);
@@ -360,11 +424,11 @@ export class Transcript {
           }
         } else if (b?.type === 'text') {
           if ((b.text || '').includes('<local-command-stdout>')) commandOutput(b.text, meta);
-          for (const [kind, text] of splitUserText(b.text || '')) {
-            if (kind !== 'note') meta.lastUser = base.ts || meta.lastUser;
+          for (const [kind, text, label] of splitUserText(b.text || '')) {
+            if (kind !== 'note' && kind !== 'peer') meta.lastUser = base.ts || meta.lastUser;
             // The harness also says so in a tool result; one note is enough.
             if (kind === 'note' && this.entries.at(-1)?.kind === 'note') continue;
-            push({ kind, text, ...base });
+            push(kind === 'peer' ? { kind, text, label, ...base } : { kind, text, ...base });
           }
           const result = /<local-command-std(?:out|err)>/.test(b.text || '') ? commandResult(b.text) : null;
           if (result) push({ ...result, ...base });

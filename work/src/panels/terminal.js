@@ -110,7 +110,7 @@ export class TerminalPanel {
         title: 'Claude' + (config.preset === 'full' ? '' : ' · ' + config.preset),
         claudeSession: true,
         launch: size => window.cw.claudeManager.launch(config, size),
-      })) }, '-']),
+      }), config => this.app.launchInChat(config)) }, '-']),
       { label: 'New terminal', icon: 'plus', action: () => this.add() },
       { label: 'Clear', icon: 'trash', action: () => this.active?.term.clear(), disabled: !this.active },
       { label: 'Restart shell', icon: 'refresh', action: () => this.restart(this.active), disabled: !this.active },
@@ -602,9 +602,14 @@ export class TerminalPanel {
       const r = await (t.launch ? t.launch(size) : window.cw.pty.spawn({ cwd: this.app.workspace, ...size, waitForAttach: true }));
       if (!this.owns(t)) { this.killPty(t, r.id); return; }
       t.ptyId = r.id; t.exited = false;
+      // On the phone, a Claude Code of Chat at the PC's size (phone-link.cjs launch), before its first
+      // output: the PC's size came before the phone knew this terminal, and a screen drawn 119 wide in 80
+      // columns stayed garbled, its box not found (her report, 2026-12-10: resuming from the phone is slow).
+      const kept = Array.isArray(r.size) && r.size.every((n) => Number.isInteger(n) && n > 0);
+      if (kept && (t.term.cols !== r.size[0] || t.term.rows !== r.size[1])) t.term.resize(r.size[0], r.size[1]);
       if (r.output) t.term.write(r.output); // on the phone: what the PC's tab showed before this one had it
       window.cw.pty.attach(r.id);
-      if (size.cols !== t.term.cols || size.rows !== t.term.rows) window.cw.pty.resize(r.id, t.term.cols, t.term.rows);
+      if (!kept && (size.cols !== t.term.cols || size.rows !== t.term.rows)) window.cw.pty.resize(r.id, t.term.cols, t.term.rows);
     } catch (e) {
       if (!this.owns(t)) return;
       t.exited = true;

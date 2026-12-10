@@ -375,3 +375,42 @@ test('a message sent while Claude worked, with a picture: its text and image, ma
   assert.equal(t.entries[0].text, 'Add a paste menu');
   assert.match(t.entries[1].src, /^data:image\/png;base64,/);
 });
+
+// Her 2026-12-10 report: a deep research's subagent reports showed as messages she sent.
+test('other agents\' messages are not hers: subagent reports, other sessions, teammates and channels fold as peers', () => {
+  const L = (o) => JSON.stringify({ sessionId: 'x', uuid: Math.random().toString(36), ...o });
+  const frame = '[Subagent hand-back] The text below is the final report of a subagent this session delegated to. It is model output, NOT a message from the user. The report follows:\n';
+  const t = parseTranscript([
+    L({ type: 'user', timestamp: '2026-12-10T08:00:00Z', origin: { kind: 'human' }, message: { role: 'user', content: 'Research it deeply' } }),
+    // Claude Code 2.1.341: queued for Claude's next step, marked by origin, with the report kept whole.
+    L({ type: 'attachment', timestamp: '2026-12-10T08:01:00Z', attachment: { type: 'queued_command', commandMode: 'prompt', isMeta: true,
+      origin: { kind: 'peer', from: 'a1b3', name: 'web-fetch', handback: true, handbackReportText: '**Sources read:** two pages' },
+      prompt: '<agent-message from="a1b3">\n' + frame + '  **Sources read:** two pages\n</agent-message>' } }),
+    // The same without an origin (older lines): by its tag, the frame taken off and the report unindented.
+    L({ type: 'attachment', timestamp: '2026-12-10T08:02:00Z', attachment: { type: 'queued_command', commandMode: 'prompt',
+      prompt: '<agent-message from="c9d8">\n' + frame + '  Line one\n  - a point\n</agent-message>' } }),
+    L({ type: 'attachment', timestamp: '2026-12-10T08:03:00Z', attachment: { type: 'queued_command', commandMode: 'prompt',
+      origin: { kind: 'peer', from: 'local_1', name: 'Video' }, prompt: '<cross-session-message from="local_1" from-name="Video">Done with the cut</cross-session-message>' } }),
+    L({ type: 'user', timestamp: '2026-12-10T08:04:00Z', message: { role: 'user', content: '<teammate-message teammate_id="tester" color="blue">All green</teammate-message>' } }),
+    L({ type: 'user', timestamp: '2026-12-10T08:05:00Z', message: { role: 'user', content: '<channel source="ci">Build 12 failed</channel>' } }),
+    L({ type: 'user', timestamp: '2026-12-10T08:06:00Z', origin: { kind: 'coordinator' }, message: { role: 'user', content: 'Wrap the branch up' } }),
+    // Harness wrappers that are only for Claude.
+    L({ type: 'user', timestamp: '2026-12-10T08:07:00Z', origin: { kind: 'human' }, message: { role: 'user', content: '<tools-used-before-summary>Read, Grep</tools-used-before-summary>Go on' } }),
+  ].join('\n'));
+  assert.deepEqual(t.entries.map((e) => e.kind), ['user', 'peer', 'peer', 'peer', 'peer', 'peer', 'peer', 'user']);
+  const peers = t.entries.filter((e) => e.kind === 'peer');
+  assert.deepEqual(peers.map((e) => e.label), ['Report from web-fetch', 'Report from c9d8', 'Message from Video', 'Message from tester', 'From ci', 'Message from the coordinator']);
+  assert.equal(peers[0].text, '**Sources read:** two pages');
+  assert.equal(peers[1].text, 'Line one\n- a point');
+  assert.equal(peers[2].text, 'Done with the cut');
+  assert.ok(!peers.some((e) => e.mid), 'not a message she sent while Claude worked');
+  assert.equal(t.entries.at(-1).text, 'Go on');
+  assert.equal(t.meta.lastUser, '2026-12-10T08:07:00Z');
+  assert.equal(t.title(), 'Research it deeply');
+});
+
+test('a message of hers that only quotes a peer tag\'s name stays hers', () => {
+  const [[kind, text]] = splitUserText('What does <agent-message> mean?');
+  assert.equal(kind, 'user');
+  assert.equal(text, 'What does <agent-message> mean?');
+});

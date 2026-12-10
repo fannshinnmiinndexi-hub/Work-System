@@ -521,3 +521,30 @@ test('on a Recycle Bin failure leaves the mode and unprocessed commands availabl
   assert.throws(() => preview.renameCommand({ from: 'hi', to: 'other' }), /preview/);
   assert.throws(() => preview.deleteCommand({ name: 'hi' }), /preview/);
 });
+
+// Her report: "Not sent: Invalid or stale tools selection. Reopen the manager." Chat keeps the modes it
+// loaded for the window's folder; a conversation in another folder, or a server gone since, sent a list
+// that folder doesn't have. A Chat launch starts anyway; the manager's own launch still says so.
+test('a Chat launch whose ticks went stale starts with what this folder has', t => {
+  const { manager, put, home } = fixture(t);
+  put('a/.mcp.json', { mcpServers: { proj: { command: 'from-project' } } });
+  const a = path.join(home, 'a'), b = path.join(home, 'b');
+  fs.mkdirSync(b, { recursive: true });
+  const inA = manager.load(a);
+  const full = inA.presets.find(p => p.id === 'full');
+  assert(inA.catalog.mcp.some(m => m.id === 'proj'), 'the project server is in folder a\'s list');
+  const saved = { ...select(manager, 'full'), mcp: [...full.mcp], saved: true };
+  if (!saved.mcp.includes('proj')) saved.mcp.push('proj');
+  assert.throws(() => manager.prepareLaunch(saved, b), /Invalid or stale mcp selection/, 'the manager\'s own launch still checks');
+  const id = '00000000-0000-4000-8000-000000000001';
+  const launch = manager.prepareLaunch(saved, b, undefined, { id });
+  t.after(launch.cleanup);
+  assert(!launch.args.includes('--strict-mcp-config'), 'full session: the folder\'s own servers, as Claude Code loads them');
+  assert.equal(value(launch.args, '--session-id'), id);
+  // Her own ticks: the ones still there, the rest dropped.
+  const own = { ...select(manager, 'lite'), mcp: ['lite', 'proj'], plugins: ['active@test', 'gone@test'], tools: ['Read', 'NoSuchTool'] };
+  const mine = manager.prepareLaunch(own, b, undefined, { id });
+  t.after(mine.cleanup);
+  assert.equal(value(mine.args, '--tools'), 'Read');
+  assert.deepEqual(read(value(mine.args, '--mcp-config')).mcpServers ? Object.keys(read(value(mine.args, '--mcp-config')).mcpServers) : ['lite'], ['lite']);
+});

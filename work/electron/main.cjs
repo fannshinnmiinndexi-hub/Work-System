@@ -183,8 +183,10 @@ const remoteAsk = (record, question) => (record && remote.controlled(record) ? r
 // copy that scripts/easytier-bundle.cjs fetches (missing until it has run, and then the network is unavailable).
 const EASYTIER = app.isPackaged ? path.join(path.dirname(workExecutable), 'resources', 'easytier', 'easytier-core.exe')
   : require('../../scripts/easytier-bundle.cjs').core;
+// WebRTC direct links, in one hidden helper window: Work Remote's sessions and Work Chat Android's line.
+const direct = createDirect();
 const remote = createRemoteWorkspace({
-  routes: remoteRoutes, workData, sameDir, terminals: () => terminals, direct: createDirect(),
+  routes: remoteRoutes, workData, sameDir, terminals: () => terminals, direct,
   browser: remoteBrowser, chatFolder: id => chats.folderOf(id),
   endPages(record) {
     // Pop-ups for the host's terminals and Chat go with the session.
@@ -1210,7 +1212,8 @@ handleWork('chat:list', (e, account, folder) => {
 // Through Work Remote a piece at most REMOTE_READ; to her phone (Work Chat Android, compressed on its way:
 // phone.cjs) PHONE_READ, so a long conversation opens in a few round trips, not a hundred.
 const PHONE_READ = 1024 * 1024;
-handleWork('chat:read', (e, id, from, account) => chats.read(claudeWorkspace(e), id, from, chatAccount(account), e[delegated] ? (e[fromPhone] ? PHONE_READ : REMOTE_READ) : undefined));
+// now: this PC's clock, so a phone or a PC in control can put the transcript's times on its own (chat.js hostClock).
+handleWork('chat:read', (e, id, from, account) => ({ ...chats.read(claudeWorkspace(e), id, from, chatAccount(account), e[delegated] ? (e[fromPhone] ? PHONE_READ : REMOTE_READ) : undefined), now: Date.now() }));
 handleWork('chat:usage', (_e, account) => chats.usage(chatAccount(account)));
 handleWork('chat:commands', (e, account) => chats.commands(claudeWorkspace(e), chatAccount(account)));
 // connected: a disposable Work (tests, a preview) reads a fixture, not Claude Code's own files,
@@ -1266,7 +1269,7 @@ async function phoneUnit(folder, access = { full: true }) {
   }
   throw new Error('Work Chat didn’t open on the PC.');
 }
-const PHONE_VIEW = new Set(['state', 'getStore', 'setStore', 'forget', 'adopt', 'turn', 'release', 'addTerm', 'closeTerm']);
+const PHONE_VIEW = new Set(['usage', 'state', 'getStore', 'setStore', 'forget', 'adopt', 'turn', 'release', 'addTerm', 'closeTerm']);
 phoneLink = createPhoneLink({
   accounts: phoneAccounts,
   unit: phoneUnit,
@@ -1301,7 +1304,8 @@ const phoneOpts = () => {
   const version = require(path.join(__dirname, '..', '..', 'package.json')).version;
   const saved = state.read().chatAndroid || {};
   return { version, apk: phone.findApk(process.resourcesPath, path.join(__dirname, '..', '..'), version),
-    app: path.dirname(WORK_PAGE), link: phoneLink, code: saved.code, seed: saved.seed, tls: saved.tls, port: saved.port };
+    app: path.dirname(WORK_PAGE), link: phoneLink, code: saved.code, seed: saved.seed, tls: saved.tls, port: saved.port,
+    direct, directStun: () => remote.phoneDirect() };
 };
 // Work Chat Android on: its server, then its network, and what the QR code and the pair code carry for
 // both. The key and the network come from one seed (phone-pair.cjs), so the pair code can give them.

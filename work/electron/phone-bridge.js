@@ -194,22 +194,13 @@
     ws = new WebSocket(url);
     const mine = ws;
     heard = Date.now();
-    ws.onmessage = (e) => {
-      heard = Date.now();
-      let m; try { m = JSON.parse(e.data); } catch { return; }
-      if (m.t === 'hello') hello(m);
-      else if (m.t === 'reply') {
-        const w = waiting.get(m.id); if (!w) return;
-        waiting.delete(m.id);
-        if ('error' in m) { if (w.ch === 'claude-manager:launch') note('Claude Code did not start on the PC: ' + m.error); w.reject(new Error(m.error)); } else w.resolve(m.value);
-      } else if (m.t === 'event') emit(m.ch, m.args || []);
-      else if (m.t === 'fail' && m.signIn) { signedOut = true; try { realRemove.call(localStorage, TOKEN); } catch {} signInForm(started ? m.error : token() ? m.error : ''); }
-      else if (m.t === 'fail') say(m.error, [['Try again', () => location.reload()], ['Back', home]]);
-    };
+    ws.onmessage = (e) => receive(e.data, mine);
     ws.onclose = (e) => {
       if (ws !== mine) return; // given up already (watch)
+      if (D?.ws === mine) { const d = D; D = null; clearTimeout(d.timer); try { d.pc.close(); } catch {} }
       const busy = [...new Set([...waiting.values()].map((w) => w.ch))].filter((ch) => ch !== 'phone:sync');
       if (started && !leaving && e.code === 4000) note('The line to the PC went dead (nothing came back for 15 s), so the phone connected again. A message on its way then is back in the box: send it again.');
+      else if (started && !leaving && e.code === 4002) note('The direct line to the PC closed, so the phone connected again. A message on its way then is back in the box: send it again.');
       else if (started && !leaving && e.code === 4001) note('This phone’s account was changed on the PC, so the phone connected again with what it now allows.');
       else if (started && !leaving) note(`The line to the PC closed (${e.code}${e.reason ? ' ' + e.reason : ''})${busy.length ? ' while asking: ' + busy.join(', ') : ''}.`);
       for (const w of waiting.values()) w.reject(new Error('Your PC is out of reach.'));
@@ -223,6 +214,124 @@
       setTimeout(() => (started ? reachThenReload() : connect()), Math.min(8000, 800 * 2 ** retry++));
     };
   }
+  // What the PC says, on the socket or (after the switch) on the direct link.
+  function receive(text, mine) {
+    heard = Date.now();
+    let m; try { m = JSON.parse(text); } catch { return; }
+    if (m.t === 'hello') { hello(m); direct(mine, m.direct); }
+    else if (m.t === 'reply') {
+      const w = waiting.get(m.id); if (!w) return;
+      waiting.delete(m.id);
+      if ('error' in m) { if (w.ch === 'claude-manager:launch') note('Claude Code did not start on the PC: ' + m.error); w.reject(new Error(m.error)); } else w.resolve(m.value);
+    } else if (m.t === 'event') emit(m.ch, m.args || []);
+    else if (m.t === 'rtc') signal(mine, m.data);
+    else if (m.t === 'switch') switchIn(mine);
+    else if (m.t === 'fail' && m.signIn) { signedOut = true; try { realRemove.call(localStorage, TOKEN); } catch {} signInForm(started ? m.error : token() ? m.error : ''); }
+    else if (m.t === 'fail') say(m.error, [['Try again', () => location.reload()], ['Back', home]]);
+  }
+
+  // ---- the direct link, Work Remote's way (remote-direct.js; the PC's end: phone.cjs) ----
+  // The socket reaches the PC straight on the same Wi-Fi only if Windows Firewall lets Work in there;
+  // else, and away from home, it goes through EasyTier, through shared nodes when no direct way is
+  // found (her phone on its own hotspot, 2026-12-10: about 70 KB/s, a conversation's 1 MB in 5.5 s).
+  // So, once the PC has said hello (and takes direct links: Work Remote's Connection settings, whose
+  // STUN servers it gives), the phone offers a WebRTC data channel, its signals on the socket. Started
+  // from both ends, it gets through where a connection to the PC's port can't. Once it opens, each side
+  // sends 'switch' on the socket and everything after it on the channel; what comes on the channel
+  // waits until the socket's 'switch' is read, so the order holds. One that doesn't open in 10 s is
+  // dropped, and the phone stays on the socket; one that closes after the switch ends the line (4002),
+  // and the phone connects again. Large messages go in chunks, each marked 'm' (more follows) or 'e'.
+  const CHUNK = 60000, HIGH_WATER = 1 << 20, MAX_FRAME = 64 * 1024 * 1024, MAX_QUEUED = 2 * MAX_FRAME, DIRECT_WAIT = 10000;
+  let D = null; // the attempt: { ws, pc, channel, out, queued, incoming, pending, held, heldBytes, opened, switchedIn, timer }
+  window.__phoneLink = () => (D?.opened ? 'direct' : 'socket'); // which way this phone's messages go (the tests)
+  function direct(mine, opts) {
+    if (D || !opts || !Array.isArray(opts.stun) || typeof RTCPeerConnection !== 'function') return;
+    let pc;
+    try { pc = new RTCPeerConnection({ iceServers: opts.stun.filter((s) => typeof s === 'string').map((s) => ({ urls: 'stun:' + s })) }); } catch { return; }
+    const d = D = { ws: mine, pc, channel: null, out: [], queued: 0, incoming: '', pending: [], held: [], heldBytes: 0, opened: false, switchedIn: false, timer: 0 };
+    const raw = (obj) => { if (mine.readyState === 1) mine.send(JSON.stringify(obj)); };
+    pc.onicecandidate = (e) => { if (e.candidate && !d.opened) raw({ t: 'rtc', data: { candidate: e.candidate.toJSON() } }); };
+    pc.onconnectionstatechange = () => { if (pc.connectionState === 'failed' || pc.connectionState === 'closed') ended(d); };
+    const ch = d.channel = pc.createDataChannel('work-remote', { ordered: true });
+    ch.bufferedAmountLowThreshold = HIGH_WATER / 4;
+    ch.onopen = () => {
+      if (D !== d || d.opened) return;
+      clearTimeout(d.timer);
+      raw({ t: 'switch' }); // the last message on the socket
+      d.opened = true;
+    };
+    ch.onclose = ch.onerror = () => ended(d);
+    ch.onbufferedamountlow = () => pump(d);
+    ch.onmessage = (e) => {
+      const data = e.data;
+      if (typeof data !== 'string' || !data.length || (data[0] !== 'm' && data[0] !== 'e')) return ended(d);
+      d.incoming += data.slice(1);
+      if (d.incoming.length > MAX_FRAME) return ended(d);
+      if (data[0] !== 'e') return;
+      const text = d.incoming;
+      d.incoming = '';
+      if (d.switchedIn) return receive(text, mine);
+      d.held.push(text);
+      if ((d.heldBytes += text.length) > MAX_QUEUED) ended(d);
+    };
+    pc.createOffer().then((o) => pc.setLocalDescription(o))
+      .then(() => raw({ t: 'rtc', data: { description: pc.localDescription.toJSON() } })).catch(() => ended(d));
+    d.timer = setTimeout(() => { if (D === d && !d.opened) { ended(d); raw({ t: 'rtc', data: { end: true } }); } }, DIRECT_WAIT);
+  }
+  // The attempt over: before the switch the phone just stays on the socket; after it, the line is gone.
+  function ended(d) {
+    if (D !== d) return;
+    D = null;
+    clearTimeout(d.timer);
+    try { d.pc.close(); } catch {}
+    if ((d.opened || d.switchedIn) && ws === d.ws) {
+      d.ws.onclose({ code: 4002, reason: 'the direct link closed' });
+      try { d.ws.close(); } catch {}
+    }
+  }
+  // A signal from the PC, or the end of its attempt.
+  async function signal(mine, data) {
+    const d = D;
+    if (!d || d.ws !== mine || d.opened) return;
+    if (data?.end || data?.refuse) { clearTimeout(d.timer); D = null; try { d.pc.close(); } catch {} return; }
+    try {
+      if (data?.description) {
+        await d.pc.setRemoteDescription(data.description);
+        for (const c of d.pending.splice(0)) await d.pc.addIceCandidate(c); // candidates that came before it
+      } else if (data?.candidate) {
+        if (d.pc.remoteDescription) await d.pc.addIceCandidate(data.candidate);
+        else if (d.pending.length < 64) d.pending.push(data.candidate);
+      }
+    } catch { ended(d); }
+  }
+  function switchIn(mine) {
+    const d = D;
+    if (!d || d.ws !== mine || d.switchedIn) return;
+    d.switchedIn = true;
+    d.heldBytes = 0;
+    for (const text of d.held.splice(0)) receive(text, mine);
+  }
+  function pump(d) {
+    const ch = d.channel;
+    while (d.out.length && ch?.readyState === 'open' && ch.bufferedAmount < HIGH_WATER) {
+      const c = d.out.shift();
+      d.queued -= c.length;
+      ch.send(c);
+    }
+  }
+  // A message for the PC: on the direct link once this side has switched, else on the socket.
+  function out(obj) {
+    const text = JSON.stringify(obj), d = D;
+    if (!d?.opened || d.ws !== ws) return ws.send(text);
+    for (let i = 0; i < text.length; i += CHUNK) {
+      const c = (i + CHUNK >= text.length ? 'e' : 'm') + text.slice(i, i + CHUNK);
+      d.out.push(c);
+      d.queued += c.length;
+    }
+    if (d.queued > MAX_QUEUED) return ended(d);
+    pump(d);
+  }
+
   // The page again once the PC answers, where it was. In the app, when the same way no longer
   // answers (the phone left the Wi-Fi), the app finds the way again (start.html, Line.reach).
   async function reachThenReload() {
@@ -301,10 +410,10 @@
     const id = ++seq;
     return new Promise((resolve, reject) => {
       waiting.set(id, { resolve, reject, ch, at: Date.now() });
-      ws.send(JSON.stringify({ t: 'call', id, ch, args }));
+      out({ t: 'call', id, ch, args });
     });
   }
-  function send(ch, ...args) { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ t: 'send', ch, args })); }
+  function send(ch, ...args) { if (ws && ws.readyState === 1) out({ t: 'send', ch, args }); }
   function on(ch, cb) {
     let set = listeners.get(ch);
     if (!set) listeners.set(ch, set = new Set());
@@ -451,6 +560,7 @@
       turn: (ptyId) => call('phone:turn', ptyId),
       release: (token) => call('phone:release', token),
       closeTerminal: (ptyId) => call('phone:close-terminal', ptyId),
+      usage: () => call('phone:usage'), // a fresh plan usage reading, by the PC (chat.js refreshUsageLive)
       // The PC's folders, for the folder picker (phone-link.cjs dirs).
       dirs: (p) => call('phone:dirs', p || ''),
       signOut: () => window.__phoneSignOut(),
