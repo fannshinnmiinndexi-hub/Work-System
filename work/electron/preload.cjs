@@ -6,13 +6,15 @@ contextBridge.exposeInMainWorld('cw', {
   remote: {
     ...Object.fromEntries(['accounts', 'accountFor', 'history', 'createAccount', 'share', 'stopSharing',
       'changePassword', 'deleteAccount', 'forget', 'login', 'disconnect', 'state', 'view', 'settings', 'saveSettings',
-      'createNetwork', 'joinNetwork', 'leaveNetwork', 'download', 'cancelDownload', 'showDownload', 'downloadFolder', 'chooseDownloads', 'upload', 'cancelUpload', 'chooseUploads', 'previewUrl', 'browser', 'say', 'talk', 'typing']
+      'createNetwork', 'joinNetwork', 'leaveNetwork', 'download', 'cancelDownload', 'showDownload', 'downloadFolder', 'chooseDownloads', 'upload', 'cancelUpload', 'chooseUploads', 'previewUrl', 'browser', 'say', 'talk', 'typing', 'control', 'hostView']
       .map(name => [name, (...args) => ipcRenderer.invoke('remote:' + name, ...args)])),
     onState: cb => on('remote:state', cb),
     onDownload: cb => on('remote:download', cb),
     onUpload: cb => on('remote:upload', cb),
     onSnapshot: cb => on('remote:snapshot', cb),
     onTalk: cb => on('remote:talk', cb),
+    onControl: cb => on('remote:control', cb), // control asked for, or refused (3.1.2)
+    onHostView: cb => on('remote:host-view', cb), // the host's window, while it has control
   },
   openExternal: (url) => ipcRenderer.invoke('shell:open-external', url),
   win: {

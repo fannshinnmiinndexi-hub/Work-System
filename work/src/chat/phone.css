@@ -28,7 +28,7 @@ body.phone .icon-btn, body.phone .btn, body.phone .phone-keys button { transitio
 body.phone :focus { outline: none; }
 body.phone :focus-visible { outline: none; }
 /* The terminal's own scrolling by finger (terminal.js touchScroll): the page never pans under it. */
-body.phone .term-stack .xterm { touch-action: none; }
+body.phone .term-stack .xterm, body.phone .chat-term-pop .xterm { touch-action: none; }
 
 /* The sidebar: a drawer, with the conversation dimmed behind it (a tap there closes it: chat.js phoneStart). */
 body.phone .chat-side { position: absolute; top: 0; bottom: 0; left: 0; z-index: 30; width: min(84vw, 340px); font-size: 16px; box-shadow: 0 0 28px #00000040; }

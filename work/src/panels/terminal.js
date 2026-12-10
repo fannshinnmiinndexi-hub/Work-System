@@ -5,6 +5,7 @@ import { middleClose } from '../tab-close.js';
 import { openClaudeManager } from './claude-manager.js';
 import { selectedOutput, trimSelection } from './terminal-selection.js';
 import { terminalNotification } from './terminal-notification.mjs';
+import { screenText } from './terminal-screen.mjs';
 import { agentPrompt, watchSpelling } from './terminal-spelling.mjs';
 
 const THEME = {
@@ -100,6 +101,17 @@ export class TerminalPanel {
   }
 
   byPty(id) { return this.terms.find((x) => x.ptyId === id) || this.background.find((x) => x.ptyId === id); }
+  // Each terminal asked for, by its ID, as it shows here, to draw again on another device (Work
+  // Remote's PC in control, the phone): { [ptyId]: [text, cols, rows] } (terminal-screen.mjs). One not
+  // here, or still being drawn, isn't in it.
+  screens(ids) {
+    const out = {};
+    for (const id of Array.isArray(ids) ? ids : []) {
+      const t = Number.isSafeInteger(id) && this.byPty(id);
+      if (t && !t.hydrating) out[id] = [screenText(t.term), t.term.cols, t.term.rows];
+    }
+    return out;
+  }
   // A tab of the panel's or one of Chat's, still open.
   owns(t) { return this.terms.includes(t) || this.background.includes(t); }
 
@@ -199,7 +211,7 @@ export class TerminalPanel {
   caret(t) { const b = t.term.buffer.active; return { row: b.baseY + b.cursorY, col: b.cursorX }; }
 
   // A finger on a touch screen (Work Chat Android, her report 2026-12-07: "Terminal on the phone cannot be
-  // scrolled up"): xterm has no touch scrolling of its own. A swipe scrolls what the terminal showed
+  // scrolled up"; again 2026-12-10 for Chat's own): xterm has no touch scrolling of its own. A swipe scrolls what the terminal showed
   // before, and goes on a little after a flick; in a full-screen program (the alternate screen: less,
   // an editor) it is the mouse wheel's, which xterm gives the program. A tap still focuses it.
   touchScroll(t) {
@@ -557,7 +569,7 @@ export class TerminalPanel {
     window.addEventListener('mouseup', t.mouseup, true); // capture: runs before the terminal's own handlers, which may stop the event
     term.onSelectionChange(() => { if (!term.hasSelection()) this.hideSelBar(); });
     term.onScroll(() => this.hideSelBar());
-    if (!bg) this.touchScroll(t);
+    this.touchScroll(t); // Chat's Claude Code terminal too (3.1.2, her report: on the phone it couldn't be scrolled up)
     term.onResize(({ cols, rows }) => t.ptyId && window.cw.pty.resize(t.ptyId, cols, rows));
     term.attachCustomKeyEventHandler((e) => {
       // Ctrl+Shift+C / Ctrl+Shift+V copy/paste; Ctrl+C copies when there is a selection.
@@ -582,9 +594,16 @@ export class TerminalPanel {
     else this.activate(t, !opts.mirror && opts.focus !== false);
     if (opts.mirror) {
       Object.assign(t, opts.mirror);
+      // Its output at the size the other side drew it at (size: [cols, rows]; a screen of terminal-screen.mjs
+      // draws right only there); refit: then at this window's own, Claude Code with it (Work Remote's PC in control).
+      const at = Array.isArray(opts.size) && opts.size.every((n) => Number.isInteger(n) && n > 1) ? opts.size : null;
+      if (opts.output && at && (term.cols !== at[0] || term.rows !== at[1])) term.resize(at[0], at[1]);
       if (opts.output) {
         t.hydrating = true;
-        t.term.write(opts.output, () => { t.hydrating = false; });
+        t.term.write(opts.output, () => {
+          t.hydrating = false;
+          if (at && opts.refit && this.owns(t)) this.fitNow(t);
+        });
       }
       return t;
     }
@@ -705,7 +724,9 @@ export class TerminalPanel {
 
   // On the phone Chat's Claude Code keeps the PC's size (chat.js phoneSize): it draws for the PC's
   // Chat. A panel terminal takes the size of the screen that shows it (src/phone.js).
-  fitNow(t) { if (this.app.info?.phone && t.bg) return; try { if (t.el.offsetWidth > 0) t.fit.fit(); } catch {} }
+  // Not a phone's copy of Chat's (it keeps the PC's size), nor the host's terminals while this PC
+  // watches it (they keep the host's sizes, remote/workspace.js followHost).
+  fitNow(t) { if ((this.app.info?.phone && t.bg) || (t.ptyId && this.app.remote?.watching)) return; try { if (t.el.offsetWidth > 0) t.fit.fit(); } catch {} }
   fitActive() { if (this.active) this.fitNow(this.active); }
   focus() { this.active?.term.focus(); }
   setTheme(dark) { const theme = themed(dark); for (const t of [...this.terms, ...this.background]) t.term.options.theme = theme; }

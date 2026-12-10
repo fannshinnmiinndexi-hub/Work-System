@@ -37,14 +37,15 @@ export class RemoteTalk {
   }
 
   // This side ('host' or 'control') and the names of the two.
-  get side() { return this.remote.mode === 'controlled' ? 'host' : 'control'; }
-  get other() { return (this.remote.mode === 'controlled' ? this.remote.controller : this.remote.session?.host) || 'Other PC'; }
+  get hosting() { return this.remote.mode === 'controlled' || this.remote.mode === 'viewed'; }
+  get side() { return this.hosting ? 'host' : 'control'; }
+  get other() { return (this.hosting ? this.remote.controller : this.remote.session?.host) || 'Other PC'; }
   name(side) { return side === this.side ? (this.remote.device || 'This PC') : this.other; }
   owns(node) { return !!node && this.box.contains(node); }
 
   // Follows the window's Work Remote mode: there in a session, gone otherwise.
   async follow(mode) {
-    const on = mode === 'controlled' || mode === 'remote';
+    const on = mode === 'controlled' || mode === 'viewed' || mode === 'remote';
     if (on === this.on) { this.title.textContent = this.other; return; }
     this.on = on;
     document.body.classList.toggle('rt-on', on);

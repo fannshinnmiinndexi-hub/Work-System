@@ -81,8 +81,12 @@ function createRemoteService({ store, routes, onState, snapshot, action, onEvent
     const share = hosts.get(record);
     const peer = share?.peer;
     const client = clients.get(record);
+    // Who has control in a session (3.1.2, her ask): the PC in control at first; it can hand control to
+    // the host and watch (the host's mode 'viewed', its own 'viewing'), and either side asks the other
+    // for it (control).
     return {
-      mode: peer ? 'controlled' : share ? 'shared' : client?.session ? 'remote' : 'local',
+      mode: peer ? (peer.driver === 'host' ? 'viewed' : 'controlled') : share ? 'shared' : client?.session ? 'remote' : 'local',
+      viewing: !!client?.session && client.driver === 'host',
       controller: peer?.device || null,
       device, // this PC's own name (the chat's label for this side)
       account: publicAccount(share && store.get(share.accountId)),
@@ -294,6 +298,7 @@ function createRemoteService({ store, routes, onState, snapshot, action, onEvent
       }
       peer.share = share;
       share.peer = peer;
+      peer.driver = 'control'; // a session starts with the PC in control in charge (her choice)
       peer.device = typeof data.device === 'string' && data.device.trim() ? data.device.trim().slice(0, 80) : 'Remote PC';
       publish(share.record);
       const current = await snapshot(share.record);
@@ -419,6 +424,12 @@ function createRemoteService({ store, routes, onState, snapshot, action, onEvent
         if (message?.type === 'end') { dropClient(record, client, message.reason); return; }
         if (client.session && message.type === 'switch') { switchIn(client); return; }
         if (client.session && message.type === 'rtc') { rtcMessage(client, message.data, 'offer', changed); return; }
+        // From the host: who has control now, or a question about it (asked, refused).
+        if (client.session && message.type === 'control') {
+          if (message.driver === 'host' || message.driver === 'control') { client.driver = message.driver; publish(record); }
+          onEvent(record, { type: 'control', driver: client.driver, ask: message.ask === true, refused: message.refused === true });
+          return;
+        }
         if (message.type === 'login' && !client.session) {
           if (!message.ok) {
             finish(FAIL(ERRORS.has(message.error) ? message.error : 'unreachable'));
@@ -429,6 +440,7 @@ function createRemoteService({ store, routes, onState, snapshot, action, onEvent
           // Do not claim history saved if OS-backed storage failed.
           store.remember({ code: code.trim(), ...session, password, proof: message.proof });
           client.session = session;
+          client.driver = 'control';
           publish(record);
           onEvent(record, { type: 'snapshot', value: message.snapshot });
           finish({ ok: true, ...session });
@@ -525,6 +537,24 @@ function createRemoteService({ store, routes, onState, snapshot, action, onEvent
     event(record, value) {
       const peer = hosts.get(record)?.peer;
       if (peer?.ready && authorized(peer)) queue(peer, { type: 'event', value }).catch(() => detach(peer, 'lost', true));
+    },
+    // On the host: who has control of its session ('control': the PC in control; 'host': this PC, the
+    // other watching), told to both; or a question to the PC in control (ask, refused).
+    setDriver(record, driver) {
+      const peer = hosts.get(record)?.peer;
+      if (!peer?.ready || !authorized(peer)) throw new Error('No one is connected.');
+      if (driver !== 'host' && driver !== 'control') throw new Error('Invalid control.');
+      if (peer.driver === driver) return state(record);
+      peer.driver = driver;
+      queue(peer, { type: 'control', driver }).catch(() => detach(peer, 'lost', true));
+      publish(record);
+      return state(record);
+    },
+    tellControl(record, message) {
+      const peer = hosts.get(record)?.peer;
+      if (!peer?.ready || !authorized(peer)) throw new Error('No one is connected.');
+      queue(peer, { type: 'control', ask: message?.ask === true, refused: message?.refused === true }).catch(() => detach(peer, 'lost', true));
+      return true;
     },
     disconnect(record) {
       const client = clients.get(record);

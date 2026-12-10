@@ -6,7 +6,6 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
 const { once } = require('node:events');
 const { setTimeout: delay } = require('node:timers/promises');
@@ -15,6 +14,7 @@ const { _electron } = require('playwright-core');
 const { newRuntimeFixture } = require('../scripts/test-runtime.cjs');
 const { createRelay } = require('../work/electron/remote-relay.cjs');
 const { createChatSessions } = require('../work/electron/chat-sessions.cjs');
+const { fakeClaude } = require('./fixtures/fake-claude.cjs');
 
 const root = path.resolve(__dirname, '..');
 const fault = (error, logs) => new Error(error.message + '\nWork output:\n' + logs.join('\n'), { cause: error });
@@ -28,53 +28,7 @@ async function until(check, why, ms = 15000) {
   throw new Error(why);
 }
 
-// Claude Code's input box as Chat finds it (terminal.js findInput), bracketed paste on. A message
-// pasted and sent with Enter goes into the transcript with a reply, and the Stop hook's alert follows.
-const FAKE_CLAUDE = String.raw`
-const fs = require('node:fs');
-const path = require('node:path');
-const args = process.argv.slice(2);
-const log = process.env.FAKE_CLAUDE_LOG;
-fs.appendFileSync(log, JSON.stringify({ args, cwd: process.cwd() }) + '\n');
-if (args[0] === 'plugin') { process.stdout.write('[]'); process.exit(0); }
-const id = args[args.indexOf('--session-id') + 1] || args[args.indexOf('--resume') + 1];
-const home = process.env.CLAUDE_CONFIG_DIR || path.join(process.env.USERPROFILE, '.claude');
-const dir = path.join(home, 'projects', process.cwd().replace(/[^A-Za-z0-9]/g, '-'));
-fs.mkdirSync(dir, { recursive: true });
-const file = path.join(dir, id + '.jsonl');
-const rule = '─'.repeat(40);
-const box = () => process.stdout.write('\r\n' + rule + '\r\n❯ \r\n' + rule + '\r\n');
-process.stdout.write('\x1b[?2004hFake Claude Code\r\n');
-box();
-process.stdin.setRawMode(true);
-let text = '', screen = false;
-// /usage: its screen, as Claude Code draws it, until Esc.
-const usage = () => process.stdout.write('\x1b[2J\x1b[H  Current session\r\n  ███████ 23% used\r\n  Resets 11pm\r\n\r\n  Current week (all models)\r\n  ████ 41% used\r\n  Resets Mon 9am\r\n\r\n  Esc to close\r\n');
-process.stdin.on('data', (data) => {
-  for (const part of data.toString('utf8').split(/(\x1b\[20[01]~)/)) {
-    if (part === '\x1b[200~' || part === '\x1b[201~') continue;
-    for (const ch of part) {
-      if (ch === '\x03') process.exit(0);
-      if (ch === '\x1b') { if (screen) { screen = false; process.stdout.write('\x1b[2J\x1b[H'); box(); } continue; }
-      if (ch !== '\r') { text += ch; continue; }
-      const said = text.trim(); text = '';
-      if (said === '/usage') { screen = true; usage(); continue; }
-      if (!said || said.startsWith('/')) { box(); continue; }
-      const now = Date.now();
-      const at = (ms) => new Date(now + ms).toISOString();
-      fs.appendFileSync(file, [
-        { type: 'user', uuid: randomId(), timestamp: at(0), cwd: process.cwd(), sessionId: id, message: { role: 'user', content: said } },
-        { type: 'assistant', uuid: randomId(), timestamp: at(50), message: { model: 'claude-opus-5-5', content: [{ type: 'text', text: 'Fake reply to: ' + said }] } },
-        { type: 'system', subtype: 'turn_duration', durationMs: 100, timestamp: at(100) },
-      ].map((o) => JSON.stringify(o)).join('\n') + '\n');
-      setTimeout(() => { process.stdout.write('\r\nFake reply to: ' + said + '\r\n'); box(); process.stdout.write('\x1b]9;Reply ready\x07'); }, 300);
-    }
-  }
-});
-function randomId() { return require('node:crypto').randomUUID(); }
-`;
-
-test('Chat through Work Remote runs Claude Code on the host and alerts on the PC in control', { timeout: 150000 }, async () => {
+test('Chat through Work Remote runs Claude Code on the host and alerts on the PC in control', { timeout: 210000 }, async () => {
   const relay = createRelay({ poll: 100, lease: 2000 });
   const fixture = newRuntimeFixture('suite-remote-chat-');
   const logs = [], profilePaths = [], apps = [];
@@ -85,19 +39,10 @@ test('Chat through Work Remote runs Claude Code on the host and alerts on the PC
   const fakeLog = path.join(fixture, 'fake-claude.log');
   fs.writeFileSync(fakeLog, '');
 
-  // claude.exe on the host's PATH: a shim that runs the fake in the same console.
+  // claude.exe on the host's PATH: a shim that runs the fake in the same console (fixtures/fake-claude.cjs:
+  // its input box as Chat finds it, a message sent goes into the transcript with a reply and an alert).
   const bin = project('host bin');
-  const fakeScript = path.join(bin, 'fake-claude.cjs');
-  fs.writeFileSync(fakeScript, FAKE_CLAUDE);
-  const shim = path.join(bin, 'claude-shim.cs');
-  fs.writeFileSync(shim, `using System; using System.Diagnostics; using System.Linq;
-public class Shim { public static int Main(string[] args) {
-  var info = new ProcessStartInfo(${JSON.stringify(process.execPath)}, "\\"" + ${JSON.stringify(fakeScript)} + "\\" " + string.Join(" ", args.Select(a => "\\"" + a.Replace("\\"", "\\\\\\"") + "\\"")));
-  info.UseShellExecute = false;
-  var p = Process.Start(info); p.WaitForExit(); return p.ExitCode;
-} }`);
-  const csc = path.join(process.env.SystemRoot, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
-  execFileSync(csc, ['/nologo', '/out:' + path.join(bin, 'claude.exe'), shim]);
+  fakeClaude(bin);
 
   // A conversation on the PC in control's own (fixture) home, in its own folder, where a list read on
   // that PC would look: Chat must not list it there.
@@ -459,6 +404,35 @@ public class Shim { public static int Main(string[] args) {
     // The host's own again: its name (not the one shown while controlled), its own empty pins.
     assert.equal(await host.evaluate(() => window.__app.chat.settings.name), ''); // none set (3.0: no default name)
     assert.deepEqual(await host.evaluate(() => window.__app.chat.pins), []);
+
+    // 3.1.2: a Claude Code drawing in place had drawn its box long before the last 64 KB of output the
+    // host keeps, so a PC in control connecting then found no box ("Not sent: it's back in the box")
+    // and had nothing to scroll back to, as the phone did (her report, 2026-12-10). Now the session
+    // starts from the host's screen of it.
+    {
+      const transcript = path.join(hostHome, '.claude', 'projects', workspace.replace(/[^A-Za-z0-9]/g, '-'), id + '.jsonl');
+      await until(() => host.evaluate(id => { const c = window.__app.chat, S = c.sessions.get(id); return c.isLive(S) && !S.working; }, id), 'The host’s conversation is not at rest.', 40000);
+      await host.evaluate(id => window.__app.chat.deliver(window.__app.chat.sessions.get(id), 'Paint in place'), id);
+      await until(() => /Fake reply to: Paint in place/.test(fs.readFileSync(transcript, 'utf8')), 'Claude Code did not paint.', 40000);
+      await until(() => host.evaluate(id => !!window.__app.terminal.findInput(window.__app.chat.sessions.get(id).term), id), 'The host lost the box.');
+      assert.equal((await remote(client, 'login', { code, account: 'fixture', password })).ok, true);
+      await waitMode(client, 'remote');
+      await client.evaluate(() => window.__app.remoteWorkspace.ready());
+      await client.evaluate(() => window.__app.setChat(true));
+      await until(() => client.evaluate(id => { const t = window.__app.chat.sessions.get(id)?.term; return !!t && !t.hydrating && !!window.__app.terminal.findInput(t); }, id),
+        'Connected again, the PC in control found no box in Claude Code’s screen.').catch(async e => {
+        throw new Error(e.message + ' ' + await client.evaluate(id => { const t = window.__app.chat.sessions.get(id)?.term?.term, b = t?.buffer.active; let s = t ? t.cols + 'x' + t.rows + ': ' : 'no terminal'; for (let i = 0; b && i < t.rows; i++) s += (b.getLine(b.viewportY + i)?.translateToString(true) || '').slice(0, 24) + '|'; return s; }, id));
+      });
+      assert.equal(await client.evaluate(id => { const b = window.__app.chat.sessions.get(id).term.term.buffer.active; for (let i = 0; i < b.length; i++) if (b.getLine(i)?.translateToString(true) === 'Scrolled line 1') return true; return false; }, id),
+        true, 'Connected again, the PC in control has nothing to scroll back to.');
+      await client.evaluate(id => window.__app.chat.openSession(id), id);
+      await client.getByPlaceholder('Type / for commands').fill('After the paint');
+      await client.getByPlaceholder('Type / for commands').press('Enter');
+      await until(() => /Fake reply to: After the paint/.test(fs.readFileSync(transcript, 'utf8')), 'Connected again, the PC in control could not send.', 40000);
+      assert.equal(await client.evaluate(() => window.__app.chat.input.value), '', 'The message went back in the box.');
+      await remote(client, 'disconnect');
+      await waitMode(client, 'local');
+    }
   } catch (error) {
     throw fault(error, logs.slice(-30));
   } finally {

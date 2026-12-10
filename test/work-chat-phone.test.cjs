@@ -36,7 +36,7 @@ async function until(check, why, ms = 15000) {
   throw new Error(why);
 }
 
-test('Chat on the phone: the PC’s Chat, in step, both used at once', { timeout: 180000 }, async () => {
+test('Chat on the phone: the PC’s Chat, in step, both used at once', { timeout: 240000 }, async () => {
   const fixture = newRuntimeFixture('suite-chat-phone-');
   const dir = (name) => { const d = path.join(fixture, name); fs.mkdirSync(d, { recursive: true }); return d; };
   const folder = dir('project'), home = dir('home'), data = dir('data'), bin = dir('bin');
@@ -551,6 +551,49 @@ test('Chat on the phone: the PC’s Chat, in step, both used at once', { timeout
       const fresh = await phone.evaluate(() => new Promise((r) => { if (!window.__app.chat.refreshUsageLive((ok) => r(ok), null, true)) r('not asked'); }));
       assert.equal(fresh, true, 'The phone’s click got no reading from the PC.');
       assert.deepEqual(await phone.evaluate(() => [window.__app.chat.usage?.fiveHour?.used, window.__app.chat.usage?.weekly?.used]), [23, 41]);
+    }
+
+    // 3.1.2 (her report, 2026-12-10): a Claude Code drawing in place had drawn its box long before the
+    // last 64 KB of output the PC keeps, so the phone, opening it again, found no box ("Not sent: it's
+    // back in the box") and had nothing to scroll back to. Now it draws the PC's screen of it.
+    {
+      const transcript1 = path.join(home, '.claude', 'projects', folder.replace(/[^A-Za-z0-9]/g, '-'), id + '.jsonl');
+      await until(() => phone.evaluate((id) => { const c = window.__app.chat, S = c.sessions.get(id); return c.current?.id === id && c.isLive(S) && !S.working; }, id),
+        'The phone’s conversation is not running and at rest.', 40000);
+      await phone.getByPlaceholder('Type / for commands').fill('Paint in place');
+      await phone.getByPlaceholder('Type / for commands').press('Enter');
+      await until(() => /Fake reply to: Paint in place/.test(fs.readFileSync(transcript1, 'utf8')), 'Claude Code did not paint.', 40000);
+      const pcPty = await pc.evaluate((id) => window.__app.chat.sessions.get(id).term.ptyId, id);
+      const screenOf = (page, p) => page.evaluate((p) => { const t = window.__app.terminal.byPty(p)?.term, b = t?.buffer.active; let s = t ? `${t.cols}x${t.rows} base ${b.baseY} view ${b.viewportY} cursor ${b.cursorY}: ` : 'no terminal'; for (let i = 0; b && i < t.rows; i++) s += (b.getLine(b.viewportY + i)?.translateToString(true) || '').slice(0, 24) + '|'; return s; }, p).catch((x) => String(x));
+      await until(() => pc.evaluate((p) => !!window.__app.terminal.findInput(window.__app.terminal.byPty(p)), pcPty), 'The PC lost the box.')
+        .catch(async (e) => { throw new Error(e.message + ' ' + await screenOf(pc, pcPty)); });
+      await delay(2500); // the place is kept every 2 s
+      await phone.reload();
+      await until(() => phone.evaluate((id) => window.__app?.chat?.phone && window.__app.chat.current?.id === id && !!window.__app.chat.sessions.get(id)?.term?.ptyId, id).catch(() => false),
+        'Reloaded, the phone did not take the running conversation back.', 30000);
+      await until(() => phone.evaluate((id) => { const t = window.__app.chat.sessions.get(id).term; return !t.hydrating && !!window.__app.terminal.findInput(t); }, id),
+        'Reloaded, the phone found no box in Claude Code’s screen.').catch(async (e) => { throw new Error(e.message + ' ' + await screenOf(phone, pcPty)); });
+      const back = await phone.evaluate((id) => { const b = window.__app.chat.sessions.get(id).term.term.buffer.active; let first = -1; for (let i = 0; i < b.length; i++) if ((b.getLine(i)?.translateToString(true) || '') === 'Scrolled line 1') { first = i; break; } return { first, base: b.baseY }; }, id);
+      assert.ok(back.first >= 0 && back.base > 250, 'Reloaded, the phone has nothing to scroll back to: ' + JSON.stringify(back));
+      await phone.getByPlaceholder('Type / for commands').fill('After the paint');
+      await phone.getByPlaceholder('Type / for commands').press('Enter');
+      await until(() => /Fake reply to: After the paint/.test(fs.readFileSync(transcript1, 'utf8')), 'Reloaded, the phone could not send.', 40000);
+      assert.equal(await phone.evaluate(() => window.__app.chat.input.value), '', 'The message went back in the phone’s box.');
+      // A finger scrolls Claude Code's own terminal back too, not only the panel's (her report: it couldn't).
+      await phone.evaluate((id) => window.__app.chat.showTerminal(window.__app.chat.sessions.get(id)), id);
+      await delay(400);
+      const swiped = await phone.evaluate(async (id) => {
+        const t = window.__app.chat.sessions.get(id).term, el = t.el.querySelector('.xterm-screen'), r = el.getBoundingClientRect();
+        const at = (y) => { const touch = new Touch({ identifier: 1, target: el, clientX: r.left + 40, clientY: y }); return { touches: [touch], targetTouches: [touch], changedTouches: [touch], bubbles: true, cancelable: true }; };
+        const from = r.top + 30;
+        el.dispatchEvent(new TouchEvent('touchstart', at(from)));
+        for (let i = 1; i <= 10; i++) { el.dispatchEvent(new TouchEvent('touchmove', at(from + i * 25))); await new Promise((f) => setTimeout(f, 16)); }
+        el.dispatchEvent(new TouchEvent('touchend', { ...at(from + 250), touches: [], targetTouches: [] }));
+        const b = t.term.buffer.active;
+        return { top: b.viewportY, base: b.baseY };
+      }, id);
+      assert.ok(swiped.top < swiped.base, 'A swipe down did not scroll Claude Code’s terminal back: ' + JSON.stringify(swiped));
+      await phone.evaluate(() => window.__app.chat.hideTerminal());
     }
 
     // Android closed the app in the background; opened again (start.html: the app's page, no place),

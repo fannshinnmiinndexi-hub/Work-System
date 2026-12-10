@@ -10,7 +10,8 @@ import { h, icon, iconButton, popupMenu } from './icons.js';
 // (cw.chat… in localStorage) since that phone last asked; getStore: one as it is here now; setStore: one changed on the phone, told to
 // this page as another window's change would be; adopt: a conversation the phone started, taken in
 // here at once; addTerm, closeTerm: a panel terminal opened or closed on the phone; usage: a fresh plan
-// usage reading (a click on the phone's meter). Each phone also
+// usage reading (a click on the phone's meter); screens: terminals as they show here now, for a phone
+// that hasn't them yet (terminal-screen.mjs). Each phone also
 // says which conversations it shows while she looks at it, and hears which this window shows while
 // she looks here: neither alerts for what she is looking at on the other (chat.js notify).
 const shared = (k) => /^cw\.chat(\.|$)/.test(k) && k !== 'cw.chat.side';
@@ -73,6 +74,9 @@ export function phoneHost(app) {
     usage() {
       return new Promise((resolve) => { if (!app.chat?.refreshUsageLive((ok) => resolve(!!ok), null, true)) resolve(false); });
     },
+    // Terminals as they show here, drawn again on the phone: the screen whole (Claude Code's box too)
+    // with the lines above it (terminal.js screens).
+    screens: (ids) => app.terminal.screens(ids),
     closeTerm(ptyId) {
       const t = app.terminal.terms.find((x) => x.ptyId === ptyId);
       if (t) app.terminal.remove(t);
@@ -162,7 +166,7 @@ class PhoneUI {
   // ---- terminals: the PC window's panel terminals (phoneHost.addTerm, closeTerm) ----
   // From each sync (chat.js phoneSync): new ones come in, gone ones go; one just made here is kept
   // until the PC lists it.
-  syncTerms(list, output) {
+  syncTerms(list, output, sizes = null) {
     const T = this.app.terminal;
     const pc = new Map((Array.isArray(list) ? list : []).filter((t) => Number.isSafeInteger(t?.ptyId)).map((t) => [t.ptyId, t]));
     const history = new Map(Array.isArray(output) ? output : []);
@@ -173,7 +177,7 @@ class PhoneUI {
     for (const [id, c] of pc) {
       const t = T.terms.find((x) => x.ptyId === id);
       if (t) { if (c.exited && !t.exited) { t.exited = true; t.term.write('\r\n\x1b[90m[process exited]\x1b[0m\r\n'); } continue; }
-      T.add({ mirror: { ptyId: id, title: typeof c.title === 'string' ? c.title : 'Terminal', exited: !!c.exited }, output: history.get(id) || '', focus: false })
+      T.add({ mirror: { ptyId: id, title: typeof c.title === 'string' ? c.title : 'Terminal', exited: !!c.exited }, output: history.get(id) || '', size: sizes?.get(id), focus: false })
         .then((tab) => { tab.born = 0; if (this.shown === 'terminal') requestAnimationFrame(() => T.fitActive()); }).catch(() => {});
     }
   }

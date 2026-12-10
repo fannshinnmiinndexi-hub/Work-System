@@ -35,6 +35,9 @@ If a PC is already in control, another valid sign-in gets **In use** instead of 
 - **Minimize** or **Maximize** changes only the host's window; the session goes on.
 - **Close** disconnects the other PC at once. A save-or-discard question is handled on the host after the disconnect.
 - The **chat** (the round button at the bottom right, on both PCs) is for talking to the other side, each named by its computer. On the host it is the one thing that takes clicks and typing. It opens by itself when a message arrives and starts empty each session.
+- **Ask for control**, in the note at the bottom, asks the PC in control to hand control over.
+
+**Handing control over** (3.1.2): a session always starts with the PC in control in charge. From its pill in the title bar, **Give control to …** hands control to the host without disconnecting: the host works as usual, and the other PC watches. It sees the host's window as it changes (files, terminals, Work Chat and its conversations, the browser's pictures) but its clicks and typing reach nothing there. It can still read the shared folder's files and download them. Either side can ask the other for control (**Ask for control**, in the note or the pill), and the side that has control answers **Give control** or **Keep control**. While the host has control, its pill reads **Watched by …**, with Give control and Disconnect.
 
 If the PC in control disconnects, or the network drops, control returns to the host once it notices. A reconnect earns control again and replays nothing. There is no simultaneous typing and no merging of edits.
 

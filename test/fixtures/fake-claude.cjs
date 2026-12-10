@@ -41,6 +41,42 @@ process.stdin.on('data', (data) => {
       if (said === '/rewind') { screen = true; process.stdout.write('\x1b[2J\x1b[H  Rewind\r\n  Restore the code and/or conversation to the point before…\r\n    Started on the PC\r\n  ❯ (current)\r\n  Esc to cancel\r\n'); continue; } // its list, until Esc
       if (!said || said.startsWith('/')) { box(); continue; }
       const now = Date.now();
+      // "Paint in place": as Claude Code 2.1.341 draws. Lines into the scrollback, its box drawn once at
+      // fixed rows, then only the rows above it drawn again, more than the 64 KB Work keeps of a
+      // terminal's output (terminals.cjs): the box's rules aren't in it any more (her 2026-12-10 report:
+      // the phone found no box and couldn't scroll back). Every cell changes each frame, a frame each
+      // 40 ms, so ConPTY passes each one on whole. The reply is written once it's all drawn.
+      if (said === 'Paint in place') {
+        const rows = process.stdout.rows || 24, cols = process.stdout.columns || 80;
+        let out = '\r\n';
+        for (let i = 1; i <= 300; i++) out += 'Scrolled line ' + i + '\r\n';
+        process.stdout.write(out);
+        const at = (r, s) => '\x1b[' + r + ';1H' + s + '\x1b[K';
+        // A no-break space after the mark, as Claude Code's (ConPTY sends a plain one at a line's end as an erase).
+        process.stdout.write(at(rows - 3, rule) + at(rows - 2, '❯\u00a0') + at(rows - 1, rule) + at(rows, '') + '\x1b[' + (rows - 2) + ';3H');
+        let frame = 0, sent = 0;
+        const paint = setInterval(() => {
+          frame++;
+          let s = '';
+          for (let r = 1; r <= rows - 5; r++) {
+            let line = '';
+            for (let x = 0; x < cols - 1; x++) line += String.fromCharCode(97 + ((frame * 7 + r * 3 + x) % 26));
+            s += at(r, line);
+          }
+          s += '\x1b[' + (rows - 2) + ';3H';
+          sent += s.length;
+          process.stdout.write(s);
+          if (sent < 3 * 65536) return;
+          clearInterval(paint);
+          fs.appendFileSync(file, [
+            { type: 'user', uuid: randomId(), timestamp: new Date().toISOString(), cwd: process.cwd(), sessionId: id, message: { role: 'user', content: said } },
+            { type: 'assistant', uuid: randomId(), timestamp: new Date().toISOString(), message: { model: 'claude-opus-5-5', content: [{ type: 'text', text: 'Fake reply to: ' + said }] } },
+            { type: 'system', subtype: 'turn_duration', durationMs: 100, timestamp: new Date().toISOString() },
+          ].map((o) => JSON.stringify(o)).join('\n') + '\n');
+          process.stdout.write('\x1b]9;Reply ready\x07');
+        }, 40);
+        continue;
+      }
       // "Slow …": a turn as Claude Code has it, in steps: a shell call, its result a second later, a spinner
       // drawn meanwhile, and the text after it 2.5 s on (her 2026-12-06 report: the PC drew the call, not the text).
       if (said.startsWith('Slow')) {

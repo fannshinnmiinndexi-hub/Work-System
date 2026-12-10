@@ -546,7 +546,9 @@ export class ChatView {
   }
 
   // A host another PC controls: it shows what that PC shows (follow), and saves none of it as its own.
-  controlled() { return this.app.remote?.mode === 'controlled'; }
+  // Another PC drives this window's Chat now: it's controlled, or (3.1.2) it handed control to the host
+  // and watches. Chat follows the one in control, read-only, and saves nothing of what it shows.
+  controlled() { const r = this.app.remote; return r?.mode === 'controlled' || (r?.mode === 'remote' && !!r.viewing); }
 
   saveSettings(patch) {
     if (this.controlled()) return;
@@ -1919,7 +1921,7 @@ export class ChatView {
   // own would type into the host's terminals of the same IDs.
   paused() {
     const mode = this.app.remote?.mode;
-    return mode === 'controlled' || (mode === 'remote' && !this.away) || (!!this.away && mode !== 'remote');
+    return this.controlled() || (mode === 'remote' && !this.away) || (!!this.away && mode !== 'remote');
   }
 
   // Everything Chat types into Claude Code goes here (pastes through the terminal's own onData,
@@ -1928,7 +1930,7 @@ export class ChatView {
 
   // Every 0.8 s: running conversations read on, the list and usage now and then.
   tick() {
-    if (this.app.remote?.mode === 'controlled') return this.watch(); // follows the PC in control, read-only
+    if (this.controlled()) return this.watch(); // follows the PC in control (or the host it watches), read-only
     if (this.paused()) return;
     const now = Date.now();
     const aside = this.shownAside();
@@ -2519,7 +2521,7 @@ export class ChatView {
   // While another PC controls this window (Work Remote), alerts are that PC's, never this one's.
   wants(kind) {
     const how = this.settings.notify;
-    return this.app.remote?.mode !== 'controlled' && (how === 'all' || (how === 'ask' && kind === 'permission'));
+    return !this.controlled() && (how === 'all' || (how === 'ask' && kind === 'permission'));
   }
 
   ring(kind) { if (this.settings.sound) chime(kind === 'permission'); }
@@ -2589,15 +2591,17 @@ export class ChatView {
       for (const id of looking) if (!this.phoneSeen?.includes(id)) this.app.phoneUI?.seen(this.sessions.get(id));
       this.phoneSeen = looking;
       const chats = Array.isArray(r.chats) ? r.chats : [];
+      // What each terminal's output was drawn at: the PC's size, or a screen's own (phone-link.cjs drawn).
+      const sizes = new Map([...(r.sizes || []), ...(r.drawn || [])].filter((x) => Array.isArray(x)).map(([id, cols, rows]) => [id, [cols, rows]]));
       // A conversation started here meanwhile may not be in the PC's list yet: nothing is let go this time.
       const settled = launches === window.cw.phone.launches();
       const key = JSON.stringify(chats);
       const gone = settled && [...this.sessions.values()].some((S) => S.term?.ptyId && T.owns(S.term) && !chats.some((c) => c.ptyId === S.term.ptyId));
       if (key !== this.phoneChats || gone) {
         this.phoneChats = key;
-        await this.adoptChats(chats, r.output, settled);
+        await this.adoptChats(chats, r.output, settled, sizes);
       }
-      this.app.phoneUI?.syncTerms(r.terms, r.output);
+      this.app.phoneUI?.syncTerms(r.terms, r.output, sizes);
       for (const [id, cols, rows] of r.sizes || []) this.phoneSize(id, cols, rows);
     } catch {} finally { this.phoneSyncing = false; }
   }
@@ -2855,9 +2859,11 @@ export class ChatView {
   }
 
   // The other side's running conversations, each with its terminal as a mirror here (output: the
-  // host's last output of its terminals, [[ptyId, text]]). pruned: on the host, its conversations
+  // host's last output of its terminals, or its screen of one whose output was cut, [[ptyId, text]];
+  // sizes: Map(ptyId -> [cols, rows]), what that was drawn at: terminal-history.cjs). Through Work
+  // Remote the mirror then takes this window's size (refit). pruned: on the host, its conversations
   // whose terminal is gone (closed from afar) are let go.
-  async adoptChats(list, output, pruned = false) {
+  async adoptChats(list, output, pruned = false, sizes = null) {
     const T = this.app.terminal;
     const history = new Map(Array.isArray(output) ? output : []);
     const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -2887,7 +2893,7 @@ export class ChatView {
       if (typeof c.forkTitle === 'string') S.forkTitle = c.forkTitle;
       S.quietUntil = Date.now() + 5000; // its screen comes with its history: a question there isn't news (readPrompt)
       const tab = await T.add({ mirror: { ptyId: c.ptyId, title: typeof c.title === 'string' ? c.title : 'Claude', exited: !!c.exited, claudeSession: true },
-        output: history.get(c.ptyId), host: this.termPop.body, chatId: S.id, focus: false, launch: (size) => this.relaunch(S, size) });
+        output: history.get(c.ptyId), size: sizes?.get(c.ptyId), refit: !!this.away && !this.controlled(), host: this.termPop.body, chatId: S.id, focus: false, launch: (size) => this.relaunch(S, size) });
       S.term = tab;
       // The mirror was fitted before it had its terminal's ID: Claude Code draws at this window's size
       // from now on (as a panel mirror does), so Chat reads its screen right. The PC in control only:
@@ -2931,7 +2937,7 @@ export class ChatView {
 
   // On the PC in control, as a session starts: this PC's own conversations step aside (their
   // terminals too, whose IDs could be the host's), and the host's take their place.
-  async enterRemote(list, output) {
+  async enterRemote(list, output, sizes = null) {
     const T = this.app.terminal;
     this.hideTerminal();
     if (!this.away) {
@@ -2948,7 +2954,7 @@ export class ChatView {
     this.modes = null;
     this.awake = false;
     this.newConversation();
-    await this.adoptChats(list, output);
+    await this.adoptChats(list, output, false, sizes);
     await this.reload();
   }
 
