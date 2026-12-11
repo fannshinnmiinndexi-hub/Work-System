@@ -293,13 +293,45 @@ function createChatSessions({ home }) {
     index = next;
     indexed = Date.now();
   }
+  // The first whole line with a cwd, however far in. Her report (2026-12-11, a conversation that
+  // never showed through Work Remote, its message stuck at "Sending…"): the first line with a cwd was
+  // her first message, 456 KB with a pasted picture, and only the first 256 KB were read, so no folder
+  // was found and the host answered "missing". A transcript with no cwd yet is read on from where the
+  // last look stopped (scanned), not from the start each time Chat asks.
+  const scanned = new Map(); // file -> { at: bytes looked through, skipping: inside a line past LINE_MAX }
+  const CWD = Buffer.from('"cwd"');
   function cwdOf(file) {
-    let text;
-    try { const size = fs.statSync(file).size; text = readRange(file, 0, Math.min(size, HEAD)).toString('utf8'); } catch { return null; }
-    for (const line of text.split('\n')) {
-      if (!line.includes('"cwd"')) continue;
-      try { const cwd = JSON.parse(line).cwd; if (typeof cwd === 'string' && path.isAbsolute(cwd)) return cwd; } catch {}
-    }
+    let size;
+    try { size = fs.statSync(file).size; } catch { return null; }
+    let { at = 0, skipping = false } = scanned.get(file) || {};
+    if (at > size) { at = 0; skipping = false; } // the file was replaced
+    let carry = Buffer.alloc(0);
+    try {
+      while (at + carry.length < size) {
+        const piece = readRange(file, at + carry.length, Math.min(CHUNK, size - at - carry.length));
+        if (!piece.length) break;
+        const buf = carry.length ? Buffer.concat([carry, piece]) : piece;
+        let start = 0;
+        for (let nl = buf.indexOf(0x0a); nl >= 0; nl = buf.indexOf(0x0a, start)) {
+          if (skipping) skipping = false; // the end of a line too long to read
+          else {
+            const line = buf.subarray(start, nl);
+            if (line.indexOf(CWD) >= 0) {
+              try {
+                const cwd = JSON.parse(line.toString('utf8')).cwd;
+                if (typeof cwd === 'string' && path.isAbsolute(cwd)) { scanned.delete(file); return cwd; }
+              } catch {}
+            }
+          }
+          start = nl + 1;
+        }
+        at += start;
+        carry = buf.subarray(start);
+        if (carry.length > LINE_MAX) { at += carry.length; carry = Buffer.alloc(0); skipping = true; }
+        else if (skipping) { at += carry.length; carry = Buffer.alloc(0); }
+      }
+    } catch { return null; }
+    scanned.set(file, { at, skipping }); // a line still being written is read again next time
     return null;
   }
   function folderOf(id) {

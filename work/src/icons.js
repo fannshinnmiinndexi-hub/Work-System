@@ -4,7 +4,7 @@ import {
   PanelLeft, StickyNote, Image, FileJson, RefreshCw, FilePlus, FolderPlus, Save, ExternalLink, Trash, Loader, Moon, Sun,
   Server, Play, Mic, ALargeSmall, BookOpen, PanelTopClose, Pin, Undo2, AppWindow, Brain, SlidersHorizontal, GripVertical,
   RadioTower, KeyRound, LogIn, UserPlus, History, Monitor, Unplug, Laptop, Check, Settings2, Download, Upload,
-  MessageCircle, SendHorizontal, ArrowUp, HardDrive, LogOut, Smartphone, Pencil,
+  MessageCircle, SendHorizontal, ArrowUp, HardDrive, LogOut, Smartphone, Pencil, Paperclip,
 } from 'lucide';
 
 const map = {
@@ -17,7 +17,7 @@ const map = {
   'text-size': ALargeSmall, book: BookOpen, 'hide-bars': PanelTopClose, pin: Pin, release: Undo2, 'app-window': AppWindow, brain: Brain, sliders: SlidersHorizontal, grip: GripVertical,
   remote: RadioTower, key: KeyRound, 'log-in': LogIn, 'user-plus': UserPlus, history: History, monitor: Monitor, unplug: Unplug,
   laptop: Laptop, check: Check, settings: Settings2, download: Download, upload: Upload,
-  message: MessageCircle, send: SendHorizontal, 'arrow-up': ArrowUp, 'hard-drive': HardDrive, 'log-out': LogOut, smartphone: Smartphone, pencil: Pencil,
+  message: MessageCircle, send: SendHorizontal, 'arrow-up': ArrowUp, 'hard-drive': HardDrive, 'log-out': LogOut, smartphone: Smartphone, pencil: Pencil, paperclip: Paperclip,
 };
 
 // Dreaming (dreaming/src) adds the icons it needs beyond Work's.

@@ -4,6 +4,7 @@ import './remote.css';
 import { h, icon, iconButton, popupMenu } from '../icons.js';
 import { CODE_MAX, isCode } from './code-pattern.js';
 import { RemoteTalk } from './talk.js';
+import { RemotePointers } from './pointer.js';
 const LOGIN_ERRORS = {
   password: 'The account name or password is wrong.',
   'not-shared': "That folder's Work window isn't shared right now. On the host, open it with work-remote and share it.",
@@ -54,7 +55,8 @@ export class RemoteUI {
     for (const type of ['keydown', 'keyup', 'keypress', 'paste', 'drop', 'contextmenu']) {
       window.addEventListener(type, (e) => {
         const locked = this.mode === 'controlled' || this.watching; // watching: the host has control
-        if (locked && this.talk.owns(e.target) && type !== 'drop' && type !== 'contextmenu') {
+        if (locked && this.talk.owns(e.target) && type === 'drop') return; // files dropped on the chat (talk.js takes them)
+        if (locked && this.talk.owns(e.target) && type !== 'contextmenu') {
           this.talk.key(e);
           e.stopImmediatePropagation();
           return;
@@ -79,6 +81,7 @@ export class RemoteUI {
     this.service.onDownload((event) => this.downloadEvent(event));
     this.service.onUpload((event) => this.downloadEvent({ ...event, upload: true }));
     this.talk = new RemoteTalk(this); // the chat between the two PCs of a session
+    this.pointers = new RemotePointers(this); // each PC's pointer, shown on the other's window
   }
 
   // The status pill in the title bar, shown while shared or connected.
@@ -96,6 +99,7 @@ export class RemoteUI {
   // ---------------- state ----------------
   setMode(mode) {
     this.mode = mode;
+    this.askDone(); // control changed hands, or the session ended: no question is open any more
     document.body.classList.toggle('rm-controlled', mode === 'controlled');
     document.body.classList.toggle('rm-remote', mode === 'remote');
     document.body.classList.toggle('rm-viewing', this.watching);
@@ -105,6 +109,7 @@ export class RemoteUI {
       document.body.append(this.shield, this.notice);
     } else { this.shield.remove(); this.notice.remove(); }
     this.talk.follow(mode);
+    this.pointers.follow();
     this.renderPill();
     this.renderNotice();
   }
@@ -127,7 +132,9 @@ export class RemoteUI {
   }
 
   renderNotice() {
-    const ask = h('button.rm-link.rm-ask-btn', { type: 'button', onclick: () => this.askControl() }, 'Ask for control');
+    // While a question is open it says so, and asks nothing more (her report: a click that seemed to do nothing).
+    const ask = h('button.rm-link.rm-ask-btn', { type: 'button', disabled: !!this.askPending, onclick: () => this.askControl() },
+      this.askPending ? 'Asking…' : 'Ask for control');
     if (this.mode === 'controlled') {
       this.notice.replaceChildren(icon('laptop', 16),
         h('span', null, h('b', { text: this.controller }), ' is controlling this window. You see the changes here; Minimize and Maximize still work, Close disconnects it.'), ask);
@@ -140,11 +147,25 @@ export class RemoteUI {
   // ---------------- control within a session (3.1.2) ----------------
   // The side with control can give it to the other; the other asks for it, and the side with control
   // says yes or no (her ask: "host can ask to control and control computer can ask back").
+  // The button says "Asking…" from the click until the other side answers (or a minute goes by).
   async askControl() {
-    if (Date.now() - (this.askedAt || 0) < 4000) return;
-    this.askedAt = Date.now();
-    try { await this.service.control('ask'); this.app.toast(`Asked ${this.other} for control.`); }
-    catch (error) { this.app.toast(plain(error)); }
+    if (this.askPending) return;
+    this.askPending = true;
+    this.renderNotice();
+    clearTimeout(this.askTimer);
+    this.askTimer = setTimeout(() => {
+      if (!this.askPending) return;
+      this.askDone();
+      this.app.toast(`${this.other} hasn’t answered. Ask again if you still need control.`);
+    }, 60000);
+    try { await this.service.control('ask'); }
+    catch (error) { this.askDone(); this.app.toast(plain(error)); }
+  }
+  askDone() {
+    clearTimeout(this.askTimer);
+    if (!this.askPending) return;
+    this.askPending = false;
+    this.renderNotice();
   }
   async giveControl() {
     this.closeAsk();
@@ -153,7 +174,7 @@ export class RemoteUI {
   // From the other PC: it asks for control, or said no to this PC's asking.
   controlEvent(event) {
     if (!event || typeof event !== 'object') return;
-    if (event.refused) { this.askedAt = 0; this.app.toast(`${this.other} kept control.`); }
+    if (event.refused) { this.askDone(); this.app.toast(`${this.other} kept control.`); }
     if (!event.ask) return;
     const mine = this.mode === 'viewed' || (this.mode === 'remote' && !this.viewing); // this side has control
     if (!mine) return;
@@ -189,10 +210,10 @@ export class RemoteUI {
       { label: `Downloads go to: ${shortPath(folder)}`, icon: 'download', disabled: true },
       { label: 'Change…', icon: 'folder-open', action: () => this.chooseDownloads() },
       '-',
-      this.viewing ? { label: 'Ask for control', icon: 'log-in', action: () => this.askControl() }
+      this.viewing ? { label: this.askPending ? 'Asking for control…' : 'Ask for control', icon: 'log-in', disabled: !!this.askPending, action: () => this.askControl() }
         : { label: `Give control to ${this.session.host}`, icon: 'eye', action: () => this.giveControl() },
       { label: 'Disconnect', icon: 'unplug', action: () => this.disconnect() },
-    ]);
+    ])?.classList.add('rm-menu'); // above the lock while watching
   }
 
   // ---------------- downloads (on the PC in control) ----------------

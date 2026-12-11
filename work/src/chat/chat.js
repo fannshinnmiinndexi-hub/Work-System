@@ -5732,8 +5732,8 @@ export class ChatView {
     return [['', 'claude'], ...(this.defaults.profiles?.includes('claudee') || this.settings.account === 'claudee' ? [['claudee', 'claudee']] : [])];
   }
 
+  // Through Work Remote too (her ask, 2026-12-11): the host's profiles, as Settings › Claude Code profile already allowed.
   profileMenu(anchor) {
-    if (this.away) return this.app.toast('Through Work Remote, Work Chat uses the host’s profile.');
     const cur = this.settings.account || '';
     popupMenu(anchor, this.profileChoices().map(([id, label]) => ({ label, hint: id ? '~/.claudee' : '~/.claude', icon: id === cur ? 'check' : null,
       action: () => { if (id !== cur) this.saveSettings({ account: id }); } })));

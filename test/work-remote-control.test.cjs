@@ -96,7 +96,7 @@ test('Work Remote: control handed to the host and back, asked for from either si
     await until(async () => /kept control/.test(await toasts(host)), 'The host was not told the PC in control kept it.');
     assert.deepEqual(await state(host), { mode: 'controlled', viewing: false });
     // Asked again: given. The host has control; the PC in control watches.
-    await host.evaluate(() => { window.__app.remote.askedAt = 0; return window.__app.remote.askControl(); });
+    await host.evaluate(() => { return window.__app.remote.askControl(); });
     await client.locator('.rm-ask').getByRole('button', { name: 'Give control' }).click();
     await waitState(host, 'viewed', false, 'The host did not get control.');
     await waitState(client, 'remote', true, 'The client did not start watching.');
@@ -135,11 +135,27 @@ test('Work Remote: control handed to the host and back, asked for from either si
     'The watching PC did not follow the host’s conversation.', 40000);
     await until(() => client.evaluate(id => !!window.__app.chat.sessions.get(id)?.term?.ptyId, id), 'The watching PC has no copy of the conversation’s terminal.');
 
-    // The PC in control asks for it back; the host says no, then yes.
-    await client.locator('.rm-notice .rm-ask-btn').click();
+    // The PC in control asks for it back from its pill's menu (her report, 2026-12-11: the menu showed
+    // while watching, but under the lock, so nothing in it could be clicked); the host says no.
+    await client.locator('.rm-pill').click();
+    await client.locator('.popup-menu').getByText('Ask for control').click({ timeout: 5000 });
+    await until(() => client.evaluate(() => document.querySelector('.rm-notice .rm-ask-btn')?.textContent === 'Asking…'), 'The notice did not say it was asking.');
     await host.locator('.rm-ask').getByRole('button', { name: 'Keep control' }).click();
     await until(async () => /kept control/.test(await toasts(client)), 'The watching PC was not told the host kept control.');
-    await client.evaluate(() => { window.__app.remote.askedAt = 0; return window.__app.remote.askControl(); });
+    assert.equal(await client.evaluate(() => document.querySelector('.rm-notice .rm-ask-btn').textContent), 'Ask for control');
+    // Asked again from its notice, even with the host's Settings open (shown on the watching PC too,
+    // above the lock) and the chat window dragged over the notice: both stay under it.
+    await host.evaluate(() => window.__app.chat.openSettings());
+    await client.locator('.chat-set').waitFor();
+    await client.evaluate(() => { const t = window.__app.remote.talk; t.show(true); const n = document.querySelector('.rm-notice').getBoundingClientRect();
+      t.spot = { right: innerWidth - n.right, bottom: innerHeight - n.bottom - 20 }; t.place(); });
+    await client.locator('.rm-notice .rm-ask-btn').click({ timeout: 5000 });
+    await until(() => client.evaluate(() => document.querySelector('.rm-notice .rm-ask-btn')?.textContent === 'Asking…'), 'The second ask did not start.');
+    await host.locator('.rm-ask').getByRole('button', { name: 'Keep control' }).click();
+    await until(() => client.evaluate(() => document.querySelector('.rm-notice .rm-ask-btn')?.textContent === 'Ask for control'), 'The host’s second answer did not come.');
+    await host.evaluate(() => window.__app.chat.dialog?.close());
+    await client.evaluate(() => { const t = window.__app.remote.talk; t.spot = null; t.place(); t.show(false); });
+    await client.evaluate(() => { return window.__app.remote.askControl(); });
     await host.locator('.rm-ask').getByRole('button', { name: 'Give control' }).click();
     await waitState(client, 'remote', false, 'The PC in control did not get control back.');
     await waitState(host, 'controlled', false, 'The host was not locked again.');

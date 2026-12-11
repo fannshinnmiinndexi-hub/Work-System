@@ -6,8 +6,12 @@ contextBridge.exposeInMainWorld('cw', {
   remote: {
     ...Object.fromEntries(['accounts', 'accountFor', 'history', 'createAccount', 'share', 'stopSharing',
       'changePassword', 'deleteAccount', 'forget', 'login', 'disconnect', 'state', 'view', 'settings', 'saveSettings',
-      'createNetwork', 'joinNetwork', 'leaveNetwork', 'download', 'cancelDownload', 'showDownload', 'downloadFolder', 'chooseDownloads', 'upload', 'cancelUpload', 'chooseUploads', 'previewUrl', 'browser', 'say', 'talk', 'typing', 'control', 'hostView']
+      'createNetwork', 'joinNetwork', 'leaveNetwork', 'download', 'cancelDownload', 'showDownload', 'downloadFolder', 'chooseDownloads', 'upload', 'cancelUpload', 'chooseUploads', 'previewUrl', 'browser', 'say', 'talk', 'typing', 'control', 'hostView',
+      'talkSend', 'talkPaste', 'talkCancel', 'talkChoose', 'talkOpen', 'talkShow', 'talkFolder', 'talkChooseFolder', 'talkOpenFolder']
       .map(name => [name, (...args) => ipcRenderer.invoke('remote:' + name, ...args)])),
+    pointer: (p) => ipcRenderer.send('remote:pointer', p), // this window's pointer, for the other PC (pointer.js)
+    onPointer: cb => on('remote:pointer', cb), // the other PC's
+    onTalkFile: cb => on('remote:talk-file', cb), // a file in the chat: its progress, done, failed
     onState: cb => on('remote:state', cb),
     onDownload: cb => on('remote:download', cb),
     onUpload: cb => on('remote:upload', cb),
