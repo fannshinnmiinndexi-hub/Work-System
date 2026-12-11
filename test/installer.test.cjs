@@ -79,13 +79,16 @@ async function verify() {
   const payloadRoot = path.join(resources, 'memory-system');
   assert.deepEqual(files(payloadRoot).map(file => path.relative(payloadRoot, file).split(path.sep).join('/')).sort(),
     require('../scripts/memory-payload.cjs').names, 'The memory payload contains exactly the reviewed files');
-  const { code, vendor } = require('../scripts/memory-payload.json');
+  const { code, vendor, tasks } = require('../scripts/memory-payload.json');
   for (const name of code) assert.deepEqual(fs.readFileSync(path.join(payloadRoot, name)),
     fs.readFileSync(path.join(root, 'memory-system', name)), 'Wrong packaged code: ' + name);
+  // The task list's code, from task-manager/ (installed beside memsys/ in each .dreaming).
+  for (const [name, from] of Object.entries(tasks)) assert.deepEqual(fs.readFileSync(path.join(payloadRoot, name)),
+    fs.readFileSync(path.join(root, from)), 'Wrong packaged task code: ' + name);
   for (const [name, hash] of Object.entries(vendor)) assert.equal(
     require('node:crypto').createHash('sha256').update(fs.readFileSync(path.join(payloadRoot, name))).digest('hex'), hash, name);
   assert.deepEqual(fs.readFileSync(path.join(resources, 'memory-uninstall.py')), fs.readFileSync(path.join(root, 'dreaming/setup/memory-uninstall.py')));
-  for (const own of ['store', 'dreams', 'profile', 'milestones', 'diary', 'backup', 'docs/research', 'docs/evaluations']) {
+  for (const own of ['store', 'dreams', 'profile', 'milestones', 'diary', 'wake-up.md', 'backup', 'tasks', 'docs/research', 'docs/evaluations']) {
     assert.ok(!fs.existsSync(path.join(resources, 'memory-system', ...own.split('/'))), 'No memory in the installer: ' + own);
   }
   assert.match(fs.readFileSync(path.join(resources, 'memory-system', 'memsys', '__init__.py'), 'utf8'), /__version__ = "\d+\.\d+\.\d+"/);

@@ -171,6 +171,14 @@ test('Chat through Work Remote runs Claude Code on the host and alerts on the PC
     await popup.locator('#status').getByText('Reply ready').waitFor({ timeout: 8000 });
     assert.match(await popup.locator('#terminal').innerText(), /host workspace/);
     await popup.getByRole('button', { name: 'Open Work Chat' }).waitFor();
+    // As tall as its card (her report, 2026-12-11: the window came out taller, a line across, empty below):
+    // the card fills the window and ends just under its button (its padding and border).
+    const fit = () => popup.evaluate(() => {
+      const card = document.querySelector('main').getBoundingClientRect(), button = document.getElementById('open').getBoundingClientRect();
+      return { window: innerHeight, card: Math.round(card.height), below: Math.round(innerHeight - button.bottom) };
+    });
+    await until(async () => { const f = await fit(); return f.window === f.card && f.below >= 8 && f.below <= 14; },
+      'The pop-up is not as tall as its card.').catch(async (error) => { throw new Error(error.message + ' ' + JSON.stringify(await fit())); });
     assert.ok(await chimes(client) >= 2, 'Chat’s chime played on the PC in control.');
     assert.equal(popupOn(H), undefined, 'No pop-up on the host.');
     assert.equal(await chimes(host), 0, 'No sound on the host.');

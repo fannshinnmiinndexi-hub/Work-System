@@ -4,6 +4,8 @@ When running in a Work terminal, use the local browser connector to work with Wo
 
 If the user has taken over a MiniBrowser tab in this Work window, these same page commands use that tab until it is released. The session remains in MiniBrowser. An agent cannot initiate takeover.
 
+Work's own tabs have no sign-ins. For a site that needs the user's, `profiles` lists MiniBrowser's profiles and `profiles open <URL> [profile]` opens the URL as a new tab here with that profile's sign-ins (the active profile if none is given, by id or name). The other commands then act on it. It never takes a tab the user has open in MiniBrowser. Pages there are the user's own accounts: ask the user before anything that sends, posts, buys or deletes.
+
 In PowerShell, use these commands:
 
 ```powershell
@@ -28,6 +30,8 @@ node "$env:WORKSPACE_BROWSER_CLI" tabs
 node "$env:WORKSPACE_BROWSER_CLI" tabs new "https://example.com"
 node "$env:WORKSPACE_BROWSER_CLI" tabs select 0
 node "$env:WORKSPACE_BROWSER_CLI" tabs close 1
+node "$env:WORKSPACE_BROWSER_CLI" profiles
+node "$env:WORKSPACE_BROWSER_CLI" profiles open "https://example.com" "Default"
 node "$env:WORKSPACE_BROWSER_CLI" console errors
 node "$env:WORKSPACE_BROWSER_CLI" open-panel
 node "$env:WORKSPACE_BROWSER_CLI" servers

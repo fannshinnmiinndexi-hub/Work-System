@@ -290,8 +290,8 @@ export class BrowserPanel {
       overlay.addEventListener('mousedown', (e) => { if (e.target === overlay) close(); });
       document.body.append(overlay);
       const render = async () => {
-        let entries, status;
-        try { [entries, status] = await Promise.all([window.cw.agents.status(), away ? null : window.cw.computer.status()]); }
+        let entries, status, settings;
+        try { [entries, status, settings] = await Promise.all([window.cw.agents.status(), away ? null : window.cw.computer.status(), away ? null : window.cw.computer.settings()]); }
         catch (error) { body.replaceChildren(h('div.at-note', { text: error.message })); return; }
         if (!overlay.isConnected) return;
         const kinds = away ? [['browser', 'Browser']] : [['browser', 'Browser'], ['computer', 'Computer']];
@@ -327,9 +327,30 @@ export class BrowserPanel {
               render();
             } }, h('i'));
           const using = status?.control ? ` Using the mouse and keyboard now: ${status.control}.` : '';
+          // Approve every app (her ask, 2026-12-11): no pop-up to OK each app, browsers included (her choice).
+          const all = !!settings?.approveAll;
+          const allToggle = h('button.at-switch' + (all ? '.on' : ''), { type: 'button', role: 'switch', 'aria-checked': String(all), 'aria-label': 'Approve every app',
+            onclick: async () => {
+              if (!all) {
+                const ok = await this.app.choose({ title: 'Approve every app?',
+                  text: 'Agents in Work’s terminals then get any app they ask for, to look at or to use, without the pop-up: browsers too, where you are signed in to mail, shops and banks. '
+                    + 'Apps you never share and Work’s own windows stay out. You still see which agent is using which app, with Stop, and moving the mouse or pressing a key stops it. '
+                    + 'Turning this off ends what it approved.',
+                  buttons: ['Approve every app', 'Cancel'] });
+                if (ok !== 0) return;
+              }
+              allToggle.disabled = true;
+              await window.cw.computer.setSettings({ approveAll: !all }).catch((error) => this.app.toast(error.message));
+              this.app.toast(all ? 'Each app needs your OK again' : 'Every app is approved without asking');
+              render();
+            } }, h('i'));
           parts.push(h('div.at-section', null,
             h('div.at-switch-row', null, h('span.at-name', { text: 'Computer use' }), toggle),
-            h('div.at-note', { text: (on ? 'Agents can ask to see or use other apps; each app needs your OK in a pop-up, and moving the mouse stops them.' : 'Off. Agents can’t see or use other apps.') + using }),
+            h('div.at-note', { text: (!on ? 'Off. Agents can’t see or use other apps.'
+              : all ? 'Agents get any app they ask for, browsers included, without the pop-up; moving the mouse stops them.'
+                : 'Agents can ask to see or use other apps; each app needs your OK in a pop-up, and moving the mouse stops them.') + using }),
+            on ? h('div.at-switch-row.at-sub', null, h('span.at-name', { text: 'Approve every app' }), allToggle) : null,
+            on ? h('div.at-note', { text: all ? 'On: no pop-up to OK an app. Apps you never share and Work’s own windows stay out.' : 'Off: each app needs your OK.' }) : null,
             h('div.at-links', null,
               h('button.at-link', { type: 'button', text: 'Apps…', onclick: async () => { await this.computerApps(); render(); } }),
               h('button.at-link', { type: 'button', text: 'Activity…', onclick: () => this.computerActivity() }))));
@@ -348,7 +369,7 @@ export class BrowserPanel {
       const allowed = status.approved.map((name) => `${name} (${using.has(name) ? 'to use' : 'to look'})`);
       const detail = [
         'Allowed now, until their terminals close:', allowed.length ? '  ' + allowed.join('\n  ') : '  none', '',
-        'Browsers: ' + (settings.browserUse ? 'may be approved to use' : 'only looked at; web pages go through the browser tools'), '',
+        'Browsers: ' + (settings.approveAll ? 'used without asking (Approve every app is on)' : settings.browserUse ? 'may be approved to use' : 'only looked at; web pages go through the browser tools'), '',
         'Never shared, always: ' + settings.builtIn.join(', ') + '.',
         'Never shared, your list: ' + (settings.neverShare.length ? settings.neverShare.join(', ') : 'empty') + '.',
       ].join('\n');

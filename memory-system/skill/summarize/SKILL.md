@@ -12,6 +12,7 @@ Write summary blocks; the program checks them and refuses anything that doesn't 
 ## Which sessions
 
 - **This session**: "/summarize" said in a session that had work of its own before it, or "summarize this session". Write its summary as under "For each session", with `<S>` = `<ME>`. Done.
+- **This day's session itself**: "/summarize" or "summarize this session" in a session already marked as the day's (you ran `mem day start` here). Write its summary as under "For each session", with `<S>` = `<ME>` and `--self` added to `prepare` and `commit`. `prepare` prints what to keep: only what the user said or decided here (corrections to memory, new things about their life), never the summarizing or wrapping up, nor what came from other sessions' records or memory. Only a day's session summarizes itself: no list names another one, and never summarize one with another's ID. If nothing here is worth keeping, write nothing; it is never skipped.
 - **The day's sessions**: "summarize the day", or "/summarize" as the first thing asked in a session opened for it. Start with `mem day start --session <ME>`. It marks this session as the day's (it stays out of memory) and lists every session not yet summarized: its ID, when it started, its size and its first line.
   - Nothing more said: every session on the list.
   - **Only some** ("only the guzheng one", "just this morning's", by ID): those, and leave the rest alone. Don't skip them: they stay on the list for later.
@@ -30,7 +31,7 @@ For session `<S>`:
 - One block per thing worth keeping, in the form and by the rules `prepare` printed. Keep the private and intimate too (identity, body, sex, health): never leave something out because it is personal. The memory is the user's alone, and they can seal any block.
 - A fork (the list says "fork of …") starts with the same entries as the session it came from. That part is written once, under that session; `prepare` starts the fork where it splits off.
 - `mem summary check --session <S>`. Fix everything it refuses, and check again. Never change a quote to make it pass unless the record really says it that way.
-- `mem summary commit --session <S> --writer "<your model name>"`.
+- `mem summary commit --session <S> --writer "<your model name>"` (with `--self` for this day's session itself).
 - If nothing in another session is worth keeping: `mem day skip --of <S> --reason "<why, in a few words>"`. A session that recalled memories can't be skipped; summarize it, even if only its recalls go in.
 - A session still open elsewhere is summarized as far as it goes now; the rest waits for the next time.
 

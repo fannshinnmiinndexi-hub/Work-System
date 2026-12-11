@@ -113,7 +113,7 @@ async function verify() {
   assert.equal(metadata.main, 'src/app/main.cjs', 'The same entry as the full app');
   // Every relative require in the shipped main process lands on a shipped file (but the full app's own
   // branches that this edition never takes).
-  const absent = new Set(['scripts/easytier-bundle.cjs', 'src/runtime.cjs', 'dreaming/electron/main.cjs']);
+  const absent = new Set(['scripts/easytier-bundle.cjs', 'src/runtime.cjs', 'dreaming/electron/main.cjs', 'dreaming/electron/memory-setup.cjs']);
   for (const file of listed.filter((name) => /^(src|work\/electron)\/.*\.(cjs|js)$/.test(name) && !name.endsWith('phone-bridge.js') && !name.endsWith('remote-direct.js'))) {
     const text = extractFile(archive, file.split('/').join(path.sep)).toString();
     for (const [, name] of text.matchAll(/require\(\s*'(\.[^']*)'\s*\)/g)) {

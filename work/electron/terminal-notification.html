@@ -6,7 +6,10 @@
 <title>Work terminal notification</title>
 <style>
   body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.45 "Segoe UI", sans-serif; }
-  main { box-sizing: border-box; height: 108px; border: 1px solid var(--line); padding: 10px 12px; }
+  /* As tall as what it says: Work sizes the window to it (fit). Filling the window all the same, so its
+     border is the window's edge even if Windows makes the window taller (her report, 2026-12-11: a line
+     across the card, empty space below it). */
+  main { box-sizing: border-box; min-height: 100vh; border: 1px solid var(--line); padding: 10px 12px; }
   strong, p { display: block; margin: 0; padding-right: 30px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   p { color: var(--muted); }
   button { color: var(--fg); background: var(--surface); font: inherit; border: 1px solid var(--line); border-radius: 9px; padding: 4px 10px; cursor: pointer; }
@@ -29,6 +32,12 @@
     for (const [key, value] of Object.entries(colors)) document.documentElement.style.setProperty(key, value);
     document.getElementById('status').textContent = title;
     document.getElementById('terminal').textContent = label;
+    // Its height without the window's: down to the button, then the padding and border below it.
+    requestAnimationFrame(() => {
+      const m = getComputedStyle(document.querySelector('main'));
+      const bottom = document.getElementById('open').getBoundingClientRect().bottom;
+      terminalNotification.fit(Math.ceil(bottom + parseFloat(m.paddingBottom) + parseFloat(m.borderBottomWidth)));
+    });
   });
   for (const action of ['open', 'dismiss']) document.getElementById(action).onclick = () => terminalNotification.action(action);
   document.addEventListener('keydown', event => { if (event.key === 'Escape') terminalNotification.action('dismiss'); });

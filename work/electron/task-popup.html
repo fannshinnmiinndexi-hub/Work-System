@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; media-src file:">
+<title>Tasks</title>
+<style>
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.45 "Segoe UI", sans-serif; }
+  /* As tall as what it says: Work sizes the window to it (tasks.fit). */
+  main { box-sizing: border-box; border: 1px solid var(--line); padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; box-shadow: inset 0 2px 0 var(--accent); }
+  /* As the task window: the accent line on top, an edge that shows over dark windows, dark controls. */
+  html.dark { color-scheme: dark; }
+  html.dark main { border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); }
+  main > * { flex-shrink: 0; }
+  #kind { color: var(--muted); font-size: 12px; }
+  #what { font-weight: 600; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; padding-right: 26px; }
+  ul { margin: 2px 0 0; padding-left: 18px; color: var(--fg); }
+  li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row { display: flex; gap: 8px; margin-top: 8px; }
+  button { color: var(--fg); background: var(--surface); font: inherit; border: 1px solid var(--line); border-radius: 9px; padding: 4px 12px; cursor: pointer; }
+  button.main { background: var(--primary); color: var(--primary-ink); border-color: var(--primary); }
+  button:hover { filter: brightness(0.97); }
+  button:focus-visible { outline: 2px solid var(--accent); }
+  #close { position: absolute; top: 7px; right: 8px; padding: 0 7px; font-size: 18px; border: 0; background: none; }
+</style>
+</head>
+<body>
+<main>
+  <span id="kind"></span>
+  <span id="what"></span>
+  <ul id="lines" hidden></ul>
+  <div class="row" id="buttons"></div>
+  <button id="close" aria-label="Close">×</button>
+</main>
+<script>
+  // A short chime: two soft notes (no sound file to ship).
+  function chime() {
+    try {
+      const ctx = new AudioContext();
+      [[880, 0], [1318.5, 0.16]].forEach(([f, t]) => {
+        const o = ctx.createOscillator(), g = ctx.createGain();
+        o.frequency.value = f; o.type = 'sine';
+        g.gain.setValueAtTime(0.0001, ctx.currentTime + t);
+        g.gain.exponentialRampToValueAtTime(0.25, ctx.currentTime + t + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + t + 0.5);
+        o.connect(g).connect(ctx.destination); o.start(ctx.currentTime + t); o.stop(ctx.currentTime + t + 0.55);
+      });
+      setTimeout(() => ctx.close(), 1200);
+    } catch {}
+  }
+  // An audio file of hers: it plays once through, and stops when she answers (any button, Esc, ×)
+  // or the next pop-up comes.
+  let audio = null;
+  function playFile(url) {
+    audio = new Audio(url);
+    const mine = audio;
+    mine.addEventListener('playing', () => { if (audio === mine) document.body.dataset.sound = 'playing'; });
+    mine.play().catch(() => { if (audio === mine) { audio = null; chime(); } });
+  }
+  function hush() {
+    if (audio) { audio.pause(); audio.removeAttribute('src'); audio.load(); audio = null; }
+    document.body.dataset.sound = '';
+  }
+  const answer = (action) => { hush(); return tasks.popup(action); };
+  const $ = (id) => document.getElementById(id);
+  const time = (at) => (at ? at.slice(11, 16) : '');
+  function button(label, action, main) {
+    const b = document.createElement('button');
+    b.textContent = label; if (main) b.className = 'main';
+    b.onclick = () => answer(action);
+    $('buttons').append(b);
+    return b;
+  }
+  tasks.onPopup((p) => {
+    if (!p.again) hush();
+    for (const [k, v] of Object.entries(p.colours.vars)) document.documentElement.style.setProperty(k, v);
+    document.documentElement.classList.toggle('dark', !!p.colours.dark);
+    $('buttons').textContent = ''; $('lines').hidden = true; $('lines').textContent = '';
+    const item = p.item || {};
+    if (p.kind === 'popup') {
+      $('kind').textContent = item.repeat === 'interval' ? `Reminder · every ${item.every} min` : `Reminder · ${time(p.at)}`;
+      $('what').textContent = item.what;
+      if (item.repeat !== 'interval') button(item.repeat === 'weekdays' ? 'Done for today' : 'Done', 'done', true);
+      button('OK', 'ok', item.repeat === 'interval');
+      if (item.repeat === 'interval') button('Stop it', 'stop');
+      // Its sound: her file, else (none set, or the file gone) Work's chime.
+      if (!p.again && item.sound) { if (p.soundUrl) playFile(p.soundUrl); else { chime(); document.body.dataset.sound = 'chime'; } }
+    } else if (p.kind === 'ran') {
+      $('kind').textContent = `Started in Work Chat · ${time(p.at)}`;
+      $('what').textContent = item.what;
+      button('Open', 'open', true); button('OK', 'ok');
+    } else if (p.kind === 'missed') {
+      $('kind').textContent = 'While Work wasn’t running';
+      $('what').textContent = p.lines.length === 1 ? 'A reminder was missed:' : `${p.lines.length} reminders were missed:`;
+      $('lines').hidden = false;
+      for (const l of p.lines.slice(0, 6)) { const li = document.createElement('li'); li.textContent = l; $('lines').append(li); }
+      button('OK', 'ok', true);
+    } else if (p.kind === 'missed-runs') {
+      $('kind').textContent = 'While Work wasn’t running';
+      $('what').textContent = p.count === 1 ? 'A run missed its time. It waits for your go in Tasks.' : `${p.count} runs missed their time. They wait for your go in Tasks.`;
+      button('Show Tasks', 'tasks', true); button('OK', 'ok');
+    } else {
+      $('kind').textContent = 'Tasks';
+      $('what').textContent = `${item.what ? item.what + ': ' : ''}${p.text || 'Something went wrong.'}`;
+      button('OK', 'ok', true);
+    }
+    $('buttons').querySelector('button')?.focus();
+    tasks.fit(Math.ceil(document.querySelector('main').getBoundingClientRect().height));
+  });
+  $('close').onclick = () => answer('ok');
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') answer('ok'); });
+</script>
+</body>
+</html>

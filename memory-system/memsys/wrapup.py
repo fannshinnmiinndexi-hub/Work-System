@@ -104,7 +104,8 @@ def skip(store: Store, sid: str, reason: str) -> dict:
         if sid not in store.records.sessions():
             raise WrapupError(f"unknown session {sid}")
         if sid in store.state().day_sessions:
-            raise WrapupError(f"{sid} is a day's session (it summarized or wrapped up others); it is never memory")
+            raise WrapupError(f"{sid} is a day's session (it summarized or wrapped up others); no other session reads "
+                              "it, and it is never skipped: it summarizes itself (--self) or stays out of memory")
         store.records.update(sid)
         st = store.state()
         n = len(store.records.entries(sid))
@@ -124,15 +125,25 @@ def next_number(state: State, sid: str) -> int:
     return max(nums, default=0) + 1
 
 
-def prepare(store: Store, sid: str) -> dict:
+DAY_SELF = ("This is the day's session summarizing itself. Keep only what the user said or decided here: corrections "
+            "to what memory holds, and anything new about their life. Leave out the summarizing and the wrapping "
+            "up, and what came from other sessions' records or from memory: that is memory already. An update "
+            "takes in what is committed before its `mem night prepare`; what is said after waits for the next.")
+
+
+def prepare(store: Store, sid: str, *, own: bool = False) -> dict:
+    """The range and next ID for a session's summary. A day's session is summarized only by
+    itself (`own`, `mem summary … --self`): no list ever names it to another session."""
     if sid not in store.records.sessions():
         from .agents import discover
 
         discover(store)  # a session `mem start` gave this ID to: find its transcript now
     if sid not in store.records.sessions():
         raise WrapupError(f"unknown session {sid}; its start note (the hook, or mem start) gives its memory ID")
-    if sid in store.state().day_sessions:
-        raise WrapupError(f"{sid} is a day's session (it summarized or wrapped up others); it is never memory itself")
+    day = sid in store.state().day_sessions
+    if day and not own:
+        raise WrapupError(f"{sid} is a day's session (it summarized or wrapped up others); only that session "
+                          "summarizes itself, with --self, and no other session summarizes it")
     store.records.update(sid)
     st = store.state()
     entries = store.records.entries(sid)
@@ -152,12 +163,14 @@ def prepare(store: Store, sid: str) -> dict:
         "recalled": pending_recalls(store, sid),
         "fork_of": origin,
         "shared": shared,
+        "day_self": day,
     }
 
 
 def prepare_text(store: Store, info: dict) -> str:
     rules = (PROMPTS / "wrapup.md").read_text(encoding="utf-8")
     rec = ", ".join(info["recalled"]) or "none"
+    own = " --self" if info.get("day_self") else ""
     lines = [
         f"Summary of session {info['session']}.",
         f"New entries: {info['from']} to {info['to']} ({info['new_entries']}). "
@@ -166,10 +179,11 @@ def prepare_text(store: Store, info: dict) -> str:
         *([f"This session is a fork of {info['fork_of']}: its first {info['shared']} entries are the same as "
            f"{info['fork_of']}'s and are memory there, once. Write only what comes after them."]
           if info.get("fork_of") else []),
+        *([DAY_SELF] if info.get("day_self") else []),
         f"Recalled this session (the program copies these in; don't write them): {rec}",
         f"Write the draft to: {info['draft']}",
         f"Then: mem summary check --session {info['session']}  (fix what it refuses)",
-        f"Then: mem summary commit --session {info['session']}",
+        f"Then: mem summary commit --session {info['session']}{own}",
         "",
         rules,
     ]
@@ -272,11 +286,11 @@ def check_draft(store: Store, sid: str, text: str | None = None) -> tuple[Report
 
 
 def commit(store: Store, sid: str, writer: str | None = None, date: str | None = None,
-           text: str | None = None) -> dict:
+           text: str | None = None, *, own: bool = False) -> dict:
     with store.lock():
         rp = draft_path(store, sid).with_suffix(".range")
         prepared_to = int(rp.read_text()) if rp.exists() and text is None else None
-        info = prepare(store, sid)
+        info = prepare(store, sid, own=own)
         report, blocks = check_draft(store, sid, text)
         if not report.ok:
             raise WrapupError("the draft was refused:\n- " + "\n- ".join(report.errors))
@@ -333,8 +347,8 @@ def recall(store: Store, sid: str, bid: str, date: str | None = None, *, user_as
             raise WrapupError(f"no block {bid}")
         level = m.latest.level
         if sid in st.day_sessions:
-            raise WrapupError(f"{sid} is the day's session, which never becomes memory, so a recall here would never "
-                              "be kept; read the block with mem show instead")
+            raise WrapupError(f"{sid} is the day's session: its recalls are never kept (its own summary keeps only "
+                              "what the user says here); read the block with mem show instead")
         if level == 1:
             raise WrapupError(f"{bid} is on level 1, which every session already reads; link it instead of recalling it")
         if level == config.ARCHIVE and not user_asked:

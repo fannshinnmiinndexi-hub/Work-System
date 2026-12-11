@@ -229,7 +229,7 @@ async function pickLocalFiles(item) {
     if (!canceled && !item.window.isDestroyed()) await openLocalFiles(item, filePaths);
   } finally { filePickers.delete(item); }
 }
-async function createWindow(id, origin, point, empty = false, bounds = windowBounds(origin, point)) {
+async function createWindow(id, origin, point, empty = false, bounds = windowBounds(origin, point), background = false) {
   ensureTray();
   let tabSaveTimer;
   const saveTabs = () => {
@@ -243,7 +243,7 @@ async function createWindow(id, origin, point, empty = false, bounds = windowBou
   };
   const controller = await createBrowserWindow({ profileId: id, bookmarks: bookmarksFor(id), profiles,
     data: dataFor(id), passwords: passwordsFor(id), forms: formsFor(id), quit: exitMini,
-    browsingSession: browsingSessionFor(id), hidden, dataDirectory, bounds, empty,
+    browsingSession: browsingSessionFor(id), hidden, dataDirectory, bounds, empty, background,
     canOpenInWork: typeof moveToWork === 'function', pageDark: isDark, togglePageDark: () => workHost.theme.set({ theme: isDark() ? 'light' : 'dark' }),
     appearance: () => workHost.theme.get(),
     isBusy: () => busy.profiles, openProfiles, publishAll, access, icons, downloads, openApp, pickLocalFiles,
@@ -277,8 +277,8 @@ async function createWindow(id, origin, point, empty = false, bounds = windowBou
       }
     }
   });
-  // A newly opened profile is the one restored on the next launch.
-  profiles.select(id);
+  // A newly opened profile is the one restored on the next launch (not one opened for Work's tools).
+  if (!background) profiles.select(id);
   publishAll();
   return controller;
 }
@@ -392,6 +392,59 @@ function pickTab(visibleOnly = false) {
     || candidates.filter(item => item.profileId === profiles.active().id).at(-1);
   return source?.tabs.active;
 }
+// Work's browser_profiles tool: MiniBrowser's profiles, and a new tab in one of them that goes to
+// Work's browser panel with that profile's sign-ins. The tab opens in a window of the profile
+// without being selected or taking focus; with none open, in a hidden one (as a window hidden to
+// the tray), which shows only if she opens MiniBrowser.
+function profileList() {
+  const active = profiles.active().id;
+  return profiles.list().map(({ id, name }) => ({ id, name, active: id === active,
+    windows: openWindows().filter(item => item.profileId === id).length }));
+}
+function findProfile(wanted) {
+  if (wanted == null || String(wanted).trim() === '') return profiles.active();
+  const text = String(wanted).trim(), list = profiles.list();
+  const byId = list.find(p => p.id === text);
+  if (byId) return byId;
+  const byName = list.filter(p => p.name.toLowerCase() === text.toLowerCase());
+  if (byName.length === 1) return byName[0];
+  throw new Error(`${byName.length ? 'Several' : 'No'} MiniBrowser profiles are named "${text}". Profiles: ${list.map(p => `${p.name} (${p.id})`).join(', ')}.`);
+}
+const openingHidden = new Map();
+async function openProfileTab(wanted, url) {
+  await ready;
+  if (typeof url !== 'string' || !isWebUrl(url)) throw new Error('Use an http or https website address.');
+  if (busy.profiles) throw new Error('MiniBrowser is changing profiles. Try again in a moment.');
+  const profile = findProfile(wanted);
+  const own = openWindows().filter(item => item.profileId === profile.id && !item.busy());
+  let item = own.find(other => other === lastFocusedWindow) || own.find(other => other.window.isVisible()) || own.at(-1);
+  if (!item) {
+    // One hidden window per profile, also when two calls come at once.
+    let opening = openingHidden.get(profile.id);
+    if (!opening) {
+      opening = createWindow(profile.id, undefined, undefined, true, undefined, true)
+        .then(async created => { await created.ready; return created; })
+        .finally(() => openingHidden.delete(profile.id));
+      openingHidden.set(profile.id, opening);
+    }
+    item = await opening;
+  }
+  if (item.window.isDestroyed() || busy.profiles) throw new Error('MiniBrowser\'s window closed. Try again.');
+  const tab = item.tabs.create(url, false);
+  tab.agentOpened = true;
+  return { tab, profile: { id: profile.id, name: profile.name } };
+}
+// A tab opened for Work that comes back from it (its Work window closed) to a window she doesn't
+// see is closed: nothing here would show it.
+function returnedFromWork(tab) {
+  if (!tab?.agentOpened) return;
+  setImmediate(() => {
+    const item = [...windows.values()].find(other => other.tabs === tab.owner);
+    if (!item || item.window.isDestroyed() || tab.workDock || !item.tabs.items.includes(tab)) return;
+    if (item.window.isVisible() || item.window.isMinimized()) return;
+    item.tabs.close(tab.id, { focus: false }).catch(error => console.error('Could not close the tab:', error.message));
+  });
+}
 let openingWindow;
 // Opened from a terminal: the window maximized, and that terminal closed once it shows (as Work
 // closes the terminal that ran `work`; terminals inside Work stay).
@@ -472,7 +525,8 @@ ready.catch(error => { console.error(error); app.quit(); });
 app.on('window-all-closed', () => {});
 app.on('will-quit', () => { tray?.destroy(); try { profiles.dispose(); } catch (error) { console.error('Recovery cleanup:', error.message); } });
 function quitIfIdle() { if (!quitting && !tray && !openWindows().length && !workHost.hasWindows()) app.quit(); }
-const controller = { open: options => ready.then(() => openWindow(options)), pickTab, hasWindows: visibleOnly => !!openWindows(visibleOnly).length, quitIfIdle };
+const controller = { open: options => ready.then(() => openWindow(options)), pickTab, hasWindows: visibleOnly => !!openWindows(visibleOnly).length, quitIfIdle,
+  profileList, openProfileTab, returnedFromWork };
 workHost.attachMini(controller);
 return controller;
 }

@@ -17,7 +17,7 @@ answers only sessions opened in the folder holding this one, or below it, unless
 
 An install:
   1. makes the store (./store) and this system's ID
-  2. copies the summarize, wrap-up, dream, profile, milestones and diary skills to each agent's skills folder (~/.claude/skills,
+  2. copies the summarize, wrap-up, dream, profile, milestones, diary, people and wake-up skills to each agent's skills folder (~/.claude/skills,
      ~/.codex/skills, ~/.grok/skills); one copy serves every memory folder
   3. puts the `dreaming` command in ~/.local/bin (it opens the app of the system in the folder you're in)
   4. gives each agent's sessions their level 1 (memsys/agents.py):
@@ -47,7 +47,7 @@ REPO = Path(__file__).resolve().parent
 MEM = (REPO / "bin" / "mem.py").as_posix()
 STORE = REPO / "store"
 SYSTEM_FILE = STORE / "system.json"
-SKILLS = ("summarize", "wrap-up", "dream", "profile", "milestones", "diary", "people")  # copied to ~/.claude/skills/<name>; one copy serves every memory folder
+SKILLS = ("summarize", "wrap-up", "dream", "profile", "milestones", "diary", "people", "wake-up")  # copied to ~/.claude/skills/<name>; one copy serves every memory folder
 OLD_SKILLS = ("wrap-day",)  # skills of earlier versions, taken away at install when they are this system's
 SKILL_MARK = "memsys {name} skill"
 LAUNCHER_MARK = "memsys dreaming launcher"

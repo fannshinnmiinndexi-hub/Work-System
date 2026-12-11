@@ -361,6 +361,44 @@ test('Agent tools: her never-shared list, and the activity of each terminal', as
   await dialog;
 });
 
+// Her ask (2026-12-11, Work-Optimization-Plan item 2): a switch under Computer use that approves every app without
+// the pop-up, browsers included (her choice). Never-shared apps stay out; the pop-up still names the agent; off
+// again, what it approved ends.
+test('Approve every app: no pop-up, a notice with Stop; never-shared stays out; off again, its approvals end', async () => {
+  const dialog = work.evaluate(() => window.__app.browser.agentTools());
+  const box = name => work.getByRole('dialog', { name });
+  const all = () => box('Agent tools').getByRole('switch', { name: 'Approve every app' });
+  await all().waitFor();
+  assert.equal(await all().getAttribute('aria-checked'), 'false');
+  await all().click();
+  await box('Approve every app?').getByRole('button', { name: 'Approve every app' }).click();
+  await until(async () => await all().getAttribute('aria-checked').catch(() => null) === 'true', 'The switch did not come on.');
+  assert.deepEqual(await work.evaluate(() => window.cw.computer.settings().then(s => [s.approveAll, s.browserUse])), [true, false]);
+  await box('Agent tools').getByRole('button', { name: 'Apps…' }).click();
+  assert.match(await box('Computer use: apps').locator('.choose-detail').innerText(), /Browsers: used without asking/);
+  await box('Computer use: apps').getByRole('button', { name: 'Back' }).click();
+  await box('Agent tools').getByRole('button', { name: 'Close' }).click();
+  await dialog;
+
+  const reply = await mcp(second.token, 'request_access', { apps: ['desktop-fixture-b'], reason: 'Never shown', level: 'use' });
+  assert.deepEqual([reply.approved, reply.level], [['desktop-fixture-b'], 'use']);
+  assert.match(reply.note, /^Approved without asking/);
+  assert.equal(await popupShown(), false, 'No approval pop-up');
+  const popup = await controlPage();
+  await until(async () => await controlShown() && /may now use desktop-fixture-b/.test(await popup.locator('#rows').innerText().catch(() => '')),
+    'The pop-up did not say which agent may now use what.');
+  assert.equal(await popup.getByRole('button', { name: 'Stop' }).count(), 1);
+  assert.ok((await mcp(second.token, 'screenshot', { window: B })).png, 'B is approved');
+  await work.evaluate(() => window.cw.computer.setSettings({ neverShare: ['desktop-fixture'] }));
+  const refused = await mcp(second.token, 'request_access', { apps: ['desktop-fixture'], reason: 'Never shown' });
+  assert.match(refused.neverShared?.[0] || '', /desktop-fixture \(your never-shared list\)/);
+  assert.equal(refused.approved.length, 0);
+  await work.evaluate(() => window.cw.computer.setSettings({ neverShare: [] }));
+
+  await work.evaluate(() => window.cw.computer.setSettings({ approveAll: false }));
+  assert.match((await mcp(second.token, 'screenshot', { window: B })).error, /isn't approved for this terminal/, 'Off again: its approvals end');
+});
+
 test('approvals end with their terminal, and turning off ends them all', async () => {
   await work.evaluate(id => window.cw.pty.kill(id), first.id);
   await until(async () => /not running in a Work terminal/.test((await mcp(first.token, 'list_windows')).error || ''), 'A closed terminal kept its credential.');

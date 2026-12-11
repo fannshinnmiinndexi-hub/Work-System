@@ -27,7 +27,9 @@ async function until(check, why, ms = 15000) {
 }
 
 test('Work Remote: control handed to the host and back, asked for from either side', { timeout: 180000 }, async () => {
-  const relay = createRelay({ poll: 100, lease: 2000 });
+  // lease 10 s: the late-answer part keeps the host's main process busy for 5 s, and a host that
+  // stops polling past its lease is dropped by the relay (a real slow answer keeps polling).
+  const relay = createRelay({ poll: 100, lease: 10000 });
   const fixture = newRuntimeFixture('suite-remote-control-');
   const logs = [], profiles = [], apps = [];
   const dir = name => { const d = path.join(fixture, name); fs.mkdirSync(d, { recursive: true }); return d; };
@@ -69,7 +71,7 @@ test('Work Remote: control handed to the host and back, asked for from either si
   const shot = async (page, name) => { if (shots) { await delay(300); await page.screenshot({ path: path.join(shots, name + '.png') }); } };
   try {
     const H = await launch(workspace, 'Host', hostHome, { PATH: bin + path.delimiter + process.env[pathKey] });
-    const C = await launch(clientFolder, 'Client', clientHome);
+    const C = await launch(clientFolder, 'Client', clientHome, { WORK_REMOTE_ANSWER_WAIT: '3000' });
     const host = await workPage(H, workspace), client = await workPage(C, clientFolder);
     for (const page of [host, client]) await page.getByRole('dialog', { name: 'Work Remote' }).waitFor();
     await remote(client, 'saveSettings', { stun: [] });
@@ -170,6 +172,40 @@ test('Work Remote: control handed to the host and back, asked for from either si
     await client.evaluate(() => window.__app.setChat(false));
     await until(() => host.evaluate(() => !window.__app.chatOn), 'The host did not follow the PC in control again.');
 
+    // A late answer (her ask, 2026-12-11): the host's main process busy for 5 s, so a read waits past the
+    // wait (3 s here, 15 s for real). The PC in control asks, in the middle of its window, to stop or wait.
+    const busy = () => H.evaluate(() => { const end = Date.now() + 5000; while (Date.now() < end); });
+    const readable = path.join(workspace, 'readable.txt');
+    const stallCard = page => page.evaluate(() => {
+      const card = document.querySelector('.rm-stall-card');
+      if (!card) return null;
+      const r = card.getBoundingClientRect();
+      return { title: card.querySelector('b').textContent, dx: Math.abs(r.left + r.width / 2 - innerWidth / 2), dy: Math.abs(r.top + r.height / 2 - innerHeight / 2) };
+    });
+    let blocked = busy();
+    await delay(200);
+    let reading = client.evaluate(f => window.cw.fs.read(f), readable);
+    const asked = await until(() => stallCard(client), 'The PC in control did not ask about the late answer.', 10000);
+    assert.match(asked.title, /hasn't answered for over 3 seconds/);
+    assert.ok(asked.dx < 2 && asked.dy < 2, 'The question is not in the middle of the window: ' + JSON.stringify(asked));
+    await shot(client, '5-client-late-answer');
+    // Not answered: once the host answers, the question goes by itself and the session stays.
+    await blocked;
+    assert.match(JSON.stringify(await reading), /read while watching/);
+    await until(async () => !(await stallCard(client)), 'The question stayed after the answer came.');
+    assert.equal((await state(client)).mode, 'remote');
+    // Wait: the question goes, the session waits for the answer.
+    blocked = busy();
+    await delay(200);
+    reading = client.evaluate(f => window.cw.fs.read(f), readable);
+    await until(() => stallCard(client), 'The PC in control did not ask again.', 10000);
+    await client.locator('.rm-stall').getByRole('button', { name: 'Wait' }).click();
+    assert.equal(await stallCard(client), null);
+    assert.equal((await remote(client, 'state')).stalled?.asking, false, 'Wait did not reach the service.');
+    await blocked;
+    assert.match(JSON.stringify(await reading), /read while watching/);
+    await until(async () => (await remote(client, 'state')).stalled === null, 'The late answer was not cleared.');
+
     // Handed over from the PC in control's own menu, then the host ends the session.
     await client.locator('.rm-pill').click();
     await client.getByText(/^Give control to /).click();
@@ -180,6 +216,22 @@ test('Work Remote: control handed to the host and back, asked for from either si
     await until(async () => (await state(client)).mode === 'local', 'The host’s Disconnect did not end the session.');
     await until(async () => ['shared', 'local'].includes((await state(host)).mode), 'The host stayed in the session.');
     assert.equal(await client.evaluate(() => document.body.classList.contains('rm-viewing') || !!document.querySelector('.rm-shield')), false, 'The client stayed locked.');
+
+    // Stop ends the session from the question.
+    if ((await state(host)).mode !== 'shared') await remote(host, 'share', acct.id);
+    await until(async () => (await state(host)).mode === 'shared', 'The host did not share again.');
+    assert.equal((await remote(client, 'login', { code, account: 'fixture', password })).ok, true);
+    await waitState(client, 'remote', false, 'The client did not sign in again.');
+    await client.evaluate(() => window.__app.remoteWorkspace.ready()); // reads go to the host from here
+    await client.evaluate(() => window.__app.remote.close());
+    blocked = busy();
+    await delay(200);
+    reading = client.evaluate(f => window.cw.fs.read(f), readable).catch(error => error.message);
+    await until(() => stallCard(client), 'The PC in control did not ask after signing in again.', 10000);
+    await client.locator('.rm-stall').getByRole('button', { name: 'Stop' }).click();
+    await until(async () => (await state(client)).mode === 'local', 'Stop did not end the session.');
+    assert.match(String(await reading), /disconnected/i);
+    await blocked;
   } catch (error) {
     throw new Error(error.message + '\nWork output:\n' + logs.slice(-30).join('\n'), { cause: error });
   } finally {

@@ -12,6 +12,11 @@ const FAIL = error => ({ ok: false, error });
 const ERRORS = new Set(['password', 'not-shared', 'in-use', 'unreachable', 'deleted', 'wait']);
 const timeout = (ms, fn) => { const timer = setTimeout(fn, ms); timer.unref(); return timer; };
 const DIRECT_WAIT = 10000; // how long a direct link may take to open before the session stays on the relay
+// An answer this late (her ask, 2026-12-11): the PC in control asks whether to stop or wait, rather than end the
+// session, since a large file over a slow link can take that long. Waiting, it checks again every RECHECK_WAIT:
+// anything heard from the host since, it waits on; nothing, it asks again.
+const ANSWER_WAIT = 15000;
+const RECHECK_WAIT = 3 * 60 * 1000;
 const UNAVAILABLE = 'Work Remote connection is unavailable.';
 // What this Work can do in a session beyond 3.1.2, told to the other PC at sign-in, so neither sends
 // the other what it wouldn't take (an older host ended the session at an unknown message).
@@ -42,7 +47,7 @@ function cleanSignal(data) {
 // preview of both sides on one PC can tell them apart).
 function createRemoteService({ store, routes, onState, snapshot, action, onEvent, endpoint, device = process.env.WORK_REMOTE_DEVICE?.trim().slice(0, 80) || os.hostname(), connect = connectRelay,
   attempts = createAttemptThrottle(), publicEndpoint = process.env.WORK_REMOTE_PUBLIC_RELAY, direct = null, directWait = DIRECT_WAIT,
-  network = null }) {
+  network = null, answerWait = ANSWER_WAIT, recheckWait = RECHECK_WAIT }) {
   // endpoint is where this PC reaches the relay (else WORK_REMOTE_RELAY, else the Work network's,
   // else the settings' relay); publicEndpoint, when set, is the address its codes give other PCs.
   // A host running the relay itself connects on loopback and advertises the tunnel.
@@ -97,6 +102,9 @@ function createRemoteService({ store, routes, onState, snapshot, action, onEvent
       session: client?.session || null,
       link: peer ? (peer.dc ? 'direct' : 'relay') : client?.session ? (client.dc ? 'direct' : 'relay') : null,
       reason: reason || null,
+      // An answer from the host is late: asking (stop or wait?), or waiting until the next check.
+      stalled: client?.session && client.stall
+        ? { asking: client.stall.asking, after: answerWait / 1000, recheck: Math.round(recheckWait / 60000) } : null,
     };
   }
   const publish = (record, reason) => onState(record, state(record, reason));
@@ -371,9 +379,35 @@ function createRemoteService({ store, routes, onState, snapshot, action, onEvent
     await registration;
   }
 
+  // A late answer (ANSWER_WAIT): ask once, until she answers or the late calls are done.
+  function stalled(record, client) {
+    if (clients.get(record) !== client || !client.session || client.stall) return;
+    client.stall = { asking: true, timer: null, heard: 0 };
+    publish(record);
+  }
+  const late = client => [...client.pending.values()].some(p => Date.now() - p.at >= answerWait);
+  function settled(record, client) {
+    if (clients.get(record) !== client || !client.stall || late(client)) return;
+    clearTimeout(client.stall.timer);
+    client.stall = null;
+    publish(record);
+  }
+  function recheck(record, client) {
+    const stall = client.stall;
+    if (clients.get(record) !== client || !stall || stall.asking) return;
+    if (!late(client)) { settled(record, client); return; }
+    if (client.heard > stall.heard) { // the line is alive: wait on
+      stall.heard = client.heard;
+      stall.timer = timeout(recheckWait, () => recheck(record, client));
+      return;
+    }
+    stall.asking = true;
+    publish(record);
+  }
   function dropClient(record, client, reason = 'disconnected') {
     if (clients.get(record) !== client) return;
     clients.delete(record);
+    clearTimeout(client.stall?.timer);
     for (const pending of client.pending.values()) pending.reject(new Error('Work Remote disconnected.'));
     client.pending.clear();
     client.cancel.abort();
@@ -417,6 +451,7 @@ function createRemoteService({ store, routes, onState, snapshot, action, onEvent
       client.lost = () => dropClient(record, client, 'lost');
       const receive = async frame => {
         if (clients.get(record) !== client) return;
+        client.heard = Date.now(); // the line is alive (a late answer's check)
         if (!client.secure) {
           client.secure = hello.accept(JSON.parse(frame));
           await queue(client, { type: 'login', id: parsed.account, account, password, proof, device, features: FEATURES });
@@ -539,10 +574,23 @@ function createRemoteService({ store, routes, onState, snapshot, action, onEvent
       const id = randomUUID();
       let pending;
       const result = new Promise((resolve, reject) => { pending = { resolve, reject }; });
-      const deadline = timeout(15000, () => dropClient(record, client, 'lost'));
+      pending.at = Date.now();
+      const deadline = timeout(answerWait, () => stalled(record, client));
       client.pending.set(id, pending);
       queue(client, { type: 'action', id, name, args }).catch(() => dropClient(record, client, 'lost'));
-      try { return await result; } finally { clearTimeout(deadline); }
+      try { return await result; } finally { clearTimeout(deadline); client.pending.delete(id); settled(record, client); }
+    },
+    // Her answer to a late answer: wait on (checked again every recheckWait). Stop is disconnect.
+    keepWaiting(record) {
+      const client = clients.get(record);
+      const stall = client?.stall;
+      if (!stall?.asking) return state(record);
+      stall.asking = false;
+      stall.heard = client.heard || 0;
+      clearTimeout(stall.timer);
+      stall.timer = timeout(recheckWait, () => recheck(record, client));
+      publish(record);
+      return state(record);
     },
     event(record, value) {
       const peer = hosts.get(record)?.peer;

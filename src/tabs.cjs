@@ -219,6 +219,8 @@ class BrowserTabs {
     // A link opened from a page that is in Work goes to Work too, as a new Work tab.
     const openTab = (url, activate = true) => {
       const created = tab.owner.create(url, activate);
+      // A tab opened for Work's tools (browser_profiles) passes that on to the tabs it opens.
+      if (tab.agentOpened) created.agentOpened = true;
       if (tab.workDock?.opened) { try { tab.workDock.opened(created); } catch (error) { console.error('Could not open the tab in Work:', error.message); } }
       return created;
     };

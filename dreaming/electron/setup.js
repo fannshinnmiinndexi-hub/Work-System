@@ -31,7 +31,7 @@ function rowNote(r) {
 function choose() {
   main.replaceChildren(
     el('h1', { text: 'Set up your memory' }),
-    el('p', { text: `Work System brings the memory system${data.version ? ' ' + data.version : ''}. Each memory folder you tick is updated: its code and docs are replaced, and every file that changes is kept in its backup folder first. Your memory itself (store, dreams, profile, people, milestones, diary) is never touched.` }),
+    el('p', { text: `Work System brings the memory system${data.version ? ' ' + data.version : ''}. Each memory folder you tick is updated: its code and docs are replaced, and every file that changes is kept in its backup folder first. Your memory itself (store, dreams, profile, people, milestones, diary, wake-up.md) is never touched.` }),
     el('p', { text: 'A session belongs to the nearest .dreaming above the folder it opens in, so a memory inside another one serves its own folders.' }),
     el('div', { class: 'rows' }, ...(data.rows.length ? data.rows.map(r => {
       const box = el('input', { type: 'checkbox', checked: ticked.has(r.folder), 'aria-label': r.folder });

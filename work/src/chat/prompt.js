@@ -65,6 +65,28 @@ export function mainLines(lines) {
   });
 }
 
+// A question's rows as its text: rows Claude Code wrapped join with a space, its own line breaks stay,
+// a blank row is a new paragraph. Claude Code 2.1.345 draws a question of several lines behind a bar,
+// "│ " on each row and a bare "│" for a blank one; the bar goes (her report, 2026-12-11: the card
+// showed the bars and ran the paragraphs together). A row was wrapped when the next one's first word
+// wouldn't have fit on it: within cols - 4, or the block's longest row if longer (her question
+// wrapped at 134 after the bar, 136 in all, in what was likely 140 columns). cols 0: rows join.
+const BAR = /^\s*[│┃▎▏](?= |$) ?/;
+function questionText(rows, cols) {
+  const barred = rows.some((l) => BAR.test(l)) && rows.every((l) => !l.trim() || BAR.test(l));
+  const fits = Math.max(cols - 4, ...rows.map((l) => l.length));
+  let text = '', prev = '';
+  for (const l of rows) {
+    const t = (barred ? l.replace(BAR, '') : l).trim();
+    if (!t) { if (text) text = text.replace(/\n*$/, '\n\n'); prev = ''; continue; }
+    if (!text || text.endsWith('\n')) text += t;
+    else if (!cols || prev.length + 1 + t.split(/\s+/)[0].length > fits) text += (/-$/.test(prev) ? '' : ' ') + t;
+    else text += '\n' + t;
+    prev = l;
+  }
+  return text.trim();
+}
+
 // lines: the screen, top to bottom. cols: its width (for words wrapped onto the next line).
 // Returns { tool, header, body, question, options: [{ n, label, detail, on }], hint, key } or null.
 export function parsePrompt(lines, cols = 0) {
@@ -115,17 +137,24 @@ export function parsePrompt(lines, cols = 0) {
     prev = l;
   }
   if (!options.length) return null;
-  // The question: the lines just above option 1, up to a blank line, an edge or the header.
+  // The question: the lines just above option 1, up to a blank line, an edge or the header. Under
+  // AskUserQuestion's header there is only the question: all of it, paragraphs too.
   let q = first - 1;
   while (q >= 0 && !lines[q].trim()) q--;
   const qEnd = q;
-  while (q > 0 && lines[q - 1].trim() && !SOLID.test(lines[q - 1]) && !DASHED.test(lines[q - 1]) && !TABS.test(lines[q - 1])) q--;
-  if (q < 0 || SOLID.test(lines[q]) || DASHED.test(lines[q]) || TABS.test(lines[q])) return null;
-  const question = lines.slice(q, qEnd + 1).map((l) => l.trim()).join(' ');
-  // Above it, up to the box's edge (or AskUserQuestion's header): what the question is about.
-  let top = q - 1, header = '';
+  const edge = (l) => SOLID.test(l) || DASHED.test(l) || TABS.test(l);
+  let top = qEnd, header = '';
   while (top >= 0 && !SOLID.test(lines[top]) && !TABS.test(lines[top])) top--;
-  if (top >= 0 && TABS.test(lines[top])) header = lines[top].trim().replace(/^←\s*/, '').replace(/\s*→$/, '');
+  if (top >= 0 && TABS.test(lines[top])) {
+    header = lines[top].trim().replace(/^←\s*/, '').replace(/\s*→$/, '');
+    q = top + 1;
+    while (q < qEnd && !lines[q].trim()) q++;
+  } else while (q > 0 && lines[q - 1].trim() && !edge(lines[q - 1])) q--;
+  if (q < 0 || edge(lines[q])) return null;
+  const question = questionText(lines.slice(q, qEnd + 1), cols);
+  // Above it, up to the box's edge (or AskUserQuestion's header): what the question is about.
+  top = q - 1;
+  while (top >= 0 && !SOLID.test(lines[top]) && !TABS.test(lines[top])) top--;
   const raw = lines.slice(top + 1, q).map((l) => (DASHED.test(l) ? '' : l));
   const cut = Math.min(...raw.filter((l) => l.trim()).map(indent), 99);
   const body = raw.map((l) => l.slice(Math.min(cut, indent(l))));

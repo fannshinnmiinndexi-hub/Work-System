@@ -6,6 +6,7 @@
 //   usage()              plan usage, from the usage-meter mod's record: { fiveHour, weekly, at } or null
 //   settings()           Claude Code's default model, each model's effort and the default permission mode (settings.json)
 //   folderOf(id)         the folder a conversation runs in (its cwd), in either profile, or null
+//   find(id)             a conversation by its ID, in either profile: { id, folder, account, entry (as list gives it) } or null
 // Transcripts are <home>/.claude/projects/<cwd, each non-alphanumeric character a dash>/<id>.jsonl.
 // Each takes the profile last: '' for ~/.claude, 'claudee' for ~/.claudee (the CLAUDE_CONFIG_DIR of
 // claudee commands, laid out the same).
@@ -278,8 +279,9 @@ function createChatSessions({ home }) {
   // so each is read once; the index of IDs is read again only for an ID it lacks, at most every 5 s.
   const folders = new Map(); // id -> cwd
   let index = new Map(), indexed = 0; // id -> file
+  let owners = new Map(); // id -> its profile ('' or 'claudee')
   function reindex() {
-    const next = new Map();
+    const next = new Map(), whose = new Map();
     for (const account of ['', 'claudee']) {
       const projects = path.join(config(account), 'projects');
       let dirs = [];
@@ -287,10 +289,14 @@ function createChatSessions({ home }) {
       for (const d of dirs) {
         let names = [];
         try { names = fs.readdirSync(path.join(projects, d)); } catch { continue; }
-        for (const n of names) if (n.endsWith('.jsonl') && ID.test(n.slice(0, -6)) && !next.has(n.slice(0, -6).toLowerCase())) next.set(n.slice(0, -6).toLowerCase(), path.join(projects, d, n));
+        for (const n of names) {
+          const k = n.slice(0, -6).toLowerCase();
+          if (n.endsWith('.jsonl') && ID.test(k) && !next.has(k)) { next.set(k, path.join(projects, d, n)); whose.set(k, account); }
+        }
       }
     }
     index = next;
+    owners = whose;
     indexed = Date.now();
   }
   // The first whole line with a cwd, however far in. Her report (2026-12-11, a conversation that
@@ -345,7 +351,19 @@ function createChatSessions({ home }) {
     return cwd;
   }
 
-  return { list, read, usage, settings, commands, folderOf };
+  // Opened by its ID (the sidebar's search, her ask 2026-12-11): where it runs, in which profile, and its
+  // entry as the folder's list gives it (for its title). Looked for again when not indexed (a conversation just begun).
+  function find(id) {
+    if (!ID.test(String(id))) return null;
+    const k = String(id).toLowerCase();
+    if (!index.has(k)) reindex();
+    const folder = folderOf(k);
+    if (!folder || !index.has(k)) return null;
+    const account = owners.get(k) || '';
+    const listed = list(folder, account).find(c => c.id.toLowerCase() === k);
+    return { id: listed?.id || k, folder, account, entry: listed || null };
+  }
+  return { list, read, usage, settings, commands, folderOf, find };
 }
 
 // Chat's launch request (claude-manager:launch's session), checked before any of it reaches Claude

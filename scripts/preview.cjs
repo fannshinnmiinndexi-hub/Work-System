@@ -37,6 +37,9 @@ function previewEnv() {
     CW_DEV_SERVER_URL: 'http://127.0.0.1:5173/', DG_DEV_SERVER_URL: 'http://127.0.0.1:5174/',
     WORK_USER_DATA: path.join(root, '.cache', 'preview-data') };
   fs.mkdirSync(env.WORK_USER_DATA, { recursive: true });
+  // The task list: a throwaway one in %TEMP% (preview-tasks.cjs), never hers.
+  try { Object.assign(env, require('./preview-tasks.cjs').previewTasks({ workData: env.WORK_USER_DATA })); }
+  catch (e) { console.warn('No task list in the preview:', e.message); }
   // Work's pop-ups for Claude Code in its terminals come through work-mcp.exe, which a source run
   // lacks: built here from mcp/work-mcp.cs when missing or older (main.cjs alertHelper).
   try {

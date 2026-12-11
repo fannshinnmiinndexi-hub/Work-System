@@ -23,17 +23,27 @@ const box = () => process.stdout.write('\r\n' + rule + '\r\n❯ \r\n' + rule + 
 process.stdout.write('\x1b[?2004hFake Claude Code\r\n');
 box();
 process.stdin.setRawMode(true);
-let text = '', screen = false;
+let text = '', screen = false, images = 0, pasting = false;
 // /usage: its screen, as Claude Code draws it, until Esc.
 const usage = () => process.stdout.write('\x1b[2J\x1b[H  Current session\r\n  ███████ 23% used\r\n  Resets 11pm\r\n\r\n  Current week (all models)\r\n  ████ 41% used\r\n  Resets Mon 9am\r\n\r\n  Esc to close\r\n');
+// A pasted PNG's path, as Claude Code takes it: "[Image #N]" in its box (a box drawn again, four to a
+// row), which Chat waits for before the next. What's sent keeps the paths, for the tests to count.
+const imageBox = () => {
+  const tags = Array.from({ length: images }, (_, i) => '[Image #' + (i + 1) + ']'), rows = [];
+  for (let i = 0; i < tags.length; i += 4) rows.push(tags.slice(i, i + 4).join(' '));
+  process.stdout.write('\r\n' + rule + '\r\n❯ ' + rows.join('\r\n  ') + '\r\n' + rule + '\r\n');
+};
 process.stdin.on('data', (data) => {
   for (const part of data.toString('utf8').split(/(\x1b\[20[01]~)/)) {
-    if (part === '\x1b[200~' || part === '\x1b[201~') continue;
+    // In a paste, a line break is one, as in Claude Code's box; only a typed Enter sends.
+    if (part === '\x1b[200~' || part === '\x1b[201~') { pasting = part === '\x1b[200~'; continue; }
+    if (/^"[^"]+\.png"$/i.test(part) && fs.existsSync(part.slice(1, -1))) { text += part + ' '; images++; imageBox(); continue; }
     for (const ch of part) {
       if (ch === '\x03') process.exit(0);
       if (ch === '\x1b') { if (screen) { screen = false; process.stdout.write('\x1b[2J\x1b[H'); box(); } continue; }
+      if (ch === '\r' && pasting) { text += '\n'; continue; }
       if (ch !== '\r') { text += ch; continue; }
-      const said = text.trim(); text = '';
+      const said = text.trim(); text = ''; images = 0;
       if (log && said.startsWith('/')) fs.appendFileSync(log + '.typed', said + '\n'); // the commands it got (Chat runs no /context of its own)
       if (said === '/usage') { screen = true; usage(); continue; }
       // A screen of its own over the box, no question Chat reads (as /auto-mode-setup's), until Esc.

@@ -22,7 +22,7 @@ function defaultBounds(near) {
 }
 
 async function createBrowserWindow({ profileId, bookmarks, profiles, browsingSession, hidden,
-  bounds, dataDirectory, data, passwords, forms, quit, isBusy, openProfiles, publishAll, access, icons, downloads, openApp, pickLocalFiles, restore, onClosing, onCreated, onClosed, onFocused, onChanged, keepOnClose = () => false, empty = false, canOpenInWork = false, pageDark = () => false, togglePageDark = () => {}, appearance = () => null }) {
+  bounds, dataDirectory, data, passwords, forms, quit, isBusy, openProfiles, publishAll, access, icons, downloads, openApp, pickLocalFiles, restore, onClosing, onCreated, onClosed, onFocused, onChanged, keepOnClose = () => false, empty = false, background = false, canOpenInWork = false, pageDark = () => false, togglePageDark = () => {}, appearance = () => null }) {
   const SHELL_URL = 'mini://app/index.html';
   let restoreOffer = null;
   const chromeHeight = () => 88 + (data.preferences.bookmarkBar && bookmarks.list().length ? 32 : 0);
@@ -779,7 +779,9 @@ async function createBrowserWindow({ profileId, bookmarks, profiles, browsingSes
     publish(); flush();
     // Let the shell take the first state (light or dark) before the window shows, so it never flashes light.
     await window.webContents.executeJavaScript('new Promise(resolve => setTimeout(resolve, 0))').catch(() => {});
-    if (!hidden && !window.isDestroyed()) window.show();
+    // `background`: a window opened only to hold tabs shown in Work (browser_profiles) stays
+    // hidden, as one hidden to the tray, until she opens MiniBrowser.
+    if (!hidden && !background && !window.isDestroyed()) window.show();
   });
   // Register synchronously before loading the shell; callers may adopt a tab first.
   return controller;

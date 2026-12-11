@@ -70,8 +70,17 @@ def start_note(store, sid: str) -> str:
         f"summaries (this session's, or the day's sessions' from a session opened for it) and nothing more.\n"
         f"- When the user says \"wrap up\" or \"wrap up the day\": use the wrap-up skill. It imports the "
         f"summaries already written into memory (the update); it writes none.\n"
+        f"- When the user says \"wake me up\": use the wake-up skill.\n"
         f"- Don't run memtool; it is the user's. Run mem night only while wrapping up."
     )
+    try:  # the task list beside the memory (taskman, from task-manager/): agents' items and anything overdue
+        from taskman import note
+
+        tasks = note.start_lines(config.REPO, mem)
+        if tasks:
+            text += "\n\n" + tasks
+    except Exception:
+        pass  # the task list never breaks a session
     try:
         from . import dream
 
@@ -288,7 +297,7 @@ def cmd_wrapup(args):
     store = _store(args)
     try:
         if args.step == "prepare":
-            info = wrapup.prepare(store, args.session)
+            info = wrapup.prepare(store, args.session, own=args.own)
             print(wrapup.prepare_text(store, info))
         elif args.step == "check":
             r, blocks = wrapup.check_draft(store, args.session)
@@ -302,7 +311,7 @@ def cmd_wrapup(args):
                     print("-", e)
                 sys.exit(1)
         else:
-            res = wrapup.commit(store, args.session, writer=args.writer)
+            res = wrapup.commit(store, args.session, writer=args.writer, own=args.own)
             print(f"Wrapped up {len(res['blocks'])} blocks into {res['summary']}: {', '.join(res['blocks'])}")
             for n in res["notices"]:
                 print("Notice:", n)
@@ -614,6 +623,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("step", choices=["prepare", "check", "commit"])
     s.add_argument("--session", required=True)
     s.add_argument("--writer")
+    s.add_argument("--self", dest="own", action="store_true",
+                   help="the day's session summarizing itself: only that session, with its own ID")
     s.set_defaults(fn=cmd_wrapup)
 
     s = sub.add_parser("areas", help="list the areas")

@@ -28,9 +28,11 @@ const { startDevServers } = require('./servers.cjs');
 const { startAgentBridge } = require('./agent-bridge.cjs');
 const { startAgents } = require('./agents.cjs');
 const { createComputer } = require('./computer.cjs');
+const { createSignIn } = require('./sign-in.cjs');
 const { createPage } = require('./browser-view.cjs');
 const { createBrowserPermissions } = require('./browser-permissions.cjs');
 const { createTerminalNotifications } = require('./terminal-notifications.cjs');
+const { createTasks } = require('./tasks.cjs');
 const { setPageTheme } = require('../../src/page-theme.cjs');
 const themes = require('../../src/themes.cjs');
 const appIcons = require('../../src/app-icons.cjs');
@@ -50,6 +52,7 @@ let nativeMini, dreaming;
 // Work's scripts on disk (outside the ASAR when installed): PowerShell helpers and the browser connector.
 const SCRIPTS = path.join(app.isPackaged ? path.join(path.dirname(workExecutable), 'resources', 'app.asar.unpacked', 'work') : path.join(__dirname, '..'), 'scripts');
 const state = createStateStore(workData);
+let tasks = null; // the task list's window and clock (tasks.cjs), made below
 // Both apps' icons follow the saved choice from the start (see applyTheme).
 appIcons.setDark(state.read().theme === 'dark');
 
@@ -76,6 +79,7 @@ function setAppearance({ theme } = {}) {
   if (state.read().theme === theme) return;
   state.write({ theme });
   notifications.themeChanged();
+  tasks?.themeChanged();
   const now = appearance();
   for (const r of windows.values()) if (!r.win.isDestroyed()) { r.win.setBackgroundColor(now.colours.work.bg); r.win.webContents.send('app:theme', now); }
   phoneLink?.eventAll('app:theme', [now]);
@@ -104,6 +108,8 @@ function parseArgs(argv, cwd) {
   const workspace = folder && isDir(folder) && !remoteOnly ? folder : undefined;
   const remote = argv.includes('--remote') || remoteOnly;
   const chat = argv.includes('--chat') || (!workspace && !remote && !value('url'));
+  // --sign-in: Windows starting Work as she signs in (sign-in.cjs): hidden in the tray, nothing opened.
+  if (argv.includes('--sign-in') && !remoteOnly) return { signIn: true, chat: true };
   return { workspace, url: value('url'), open: value('open'), remote, ...(chat ? { chat: true } : {}) };
 }
 
@@ -549,6 +555,7 @@ function createWindow(args = {}) {
   win.webContents.on('context-menu', (_event, params) => spellingMenu(record, params));
   if (state.read().spellcheck === false) win.webContents.session.setSpellCheckerEnabled(false); // the text menu's Check spelling
   windows.set(id, record);
+  tasks?.workOpened();
   win.on('focus', () => { lastWorkWindow = id; });
   win.webContents.once('did-finish-load', () => { record.loaded = true; if (record.tray) unitsChanged(); });
   win.webContents.on('did-start-navigation', event => {
@@ -621,6 +628,7 @@ function createWindow(args = {}) {
     releaseNativeTabs(record);
     closeBrowserPages(record);
     windows.delete(id);
+    if (!windows.size) tasks?.workClosed();
     forgetBrowsing(record);
     if (trayShown === record) trayShown = null;
     if (record.tray) unitsChanged();
@@ -760,7 +768,7 @@ function onWork(channel, fn) {
 // The Work Remote app is only the controller: the host's side (accounts, sharing, making a network) is refused.
 const HOST_ONLY = new Set(['accounts', 'accountFor', 'createAccount', 'share', 'stopSharing', 'changePassword', 'deleteAccount', 'createNetwork']);
 for (const name of ['accounts', 'accountFor', 'history', 'createAccount', 'share', 'stopSharing', 'changePassword',
-  'deleteAccount', 'forget', 'login', 'disconnect', 'state', 'settings', 'saveSettings', 'createNetwork', 'joinNetwork', 'leaveNetwork',
+  'deleteAccount', 'forget', 'login', 'disconnect', 'keepWaiting', 'state', 'settings', 'saveSettings', 'createNetwork', 'joinNetwork', 'leaveNetwork',
   'download', 'cancelDownload', 'showDownload', 'downloadFolder', 'chooseDownloads', 'upload', 'cancelUpload', 'chooseUploads', 'previewUrl', 'browser',
   'say', 'talk', 'typing', 'control', 'hostView', 'talkSend', 'talkPaste', 'talkCancel', 'talkChoose', 'talkOpen', 'talkShow', 'talkFolder',
   'talkChooseFolder', 'talkOpenFolder']) {
@@ -905,6 +913,8 @@ function quitIfIdle() {
 function openFromLaunch(argv, workingDirectory, data) {
   const args = Array.isArray(data?.argv) ? parseArgs(data.argv, data.cwd) : parseArgs(argv, workingDirectory);
   let win;
+  // At sign-in: the tray window, hidden (its tray icon brings it); if Work is already running, nothing.
+  if (args.signIn) { if (!windows.size) createWindow({ chat: true, hidden: true }); return; }
   const holder = args.file && windowHolding(args.file);
   if (holder) { win = holder.win; focusWindow(win); win.webContents.send('app:open-file', args.file); }
   else if (args.chat) win = openTray(args); // `chat`, Start
@@ -919,7 +929,8 @@ function openFromLaunch(argv, workingDirectory, data) {
 }
 
 // Only Work chrome can move a live tab. MCP can act on the tab once it is moved,
-// but cannot request the move.
+// but cannot request the move. (browser_profiles opens a new tab in a profile and moves
+// that one, openProfileTab; it never takes a tab she has open.)
 function miniCaller(event) {
   const record = ownRecord(event);
   if (!record) throw new Error('Untrusted Work browser request.');
@@ -985,7 +996,7 @@ function followNativeTab(record, tab) {
   else if (!tab.content.isDestroyed()) tab.content.once('did-navigate', move);
 }
 
-function nativeCallbacks(record, id) {
+function nativeCallbacks(record, id, tab) {
   const send = (channel, value) => { if (!record.win.isDestroyed()) record.win.webContents.send(channel, value); };
   return {
     record,
@@ -996,6 +1007,8 @@ function nativeCallbacks(record, id) {
       if (!record.nativeTabs.delete(id)) return;
       if (record.activeBrowserId === id) record.activeBrowserId = null;
       send('mini-browser:native-returned', id);
+      // A tab browser_profiles opened goes when it comes back to a MiniBrowser window she doesn't see.
+      nativeMini?.returnedFromWork?.(tab);
     },
     opened: created => followNativeTab(record, created),
     selected: () => send('mini-browser:native-select', id),
@@ -1020,7 +1033,7 @@ function moveNativeTab(record, tab, keepOthers = false) {
   if (remote.blocksLocal(record)) throw new Error('Work Remote is using this window.');
   if (!canMoveNativeTab(tab)) throw new Error('Open a website in MiniBrowser first.');
   const id = tab.content.id;
-  const moved = require('./native-mini-tab.cjs').moveTab(tab, record.win, nativeCallbacks(record, id),
+  const moved = require('./native-mini-tab.cjs').moveTab(tab, record.win, nativeCallbacks(record, id, tab),
     // F12 on the moved page (MiniBrowser sees the key): Work's developer tools, with Work's icon.
     { devTools: page => !remote.blocksLocal(record) && pageDevTools(page), appDetails: workAppDetails() });
   // Tabs already in Work stay: each Open in Work adds a tab.
@@ -1030,6 +1043,54 @@ function moveNativeTab(record, tab, keepOthers = false) {
   // Open in Work shows the page alone, without the files panel; a tab that follows a link leaves the layout as it is.
   record.win.webContents.send('mini-browser:native-moved', { ...moved.state(), browserOnly: !keepOthers });
   if (!keepOthers) focusWindow(record.win);
+}
+
+// browser_profiles (agent-bridge.cjs): MiniBrowser's profiles, and a new tab in one of them, with
+// its sign-ins, moved into this window's browser panel as a link's tab follows its page into Work:
+// once it has an address, without opening the panel or taking focus. Only new tabs: one she has
+// open in MiniBrowser is never taken.
+function miniProfiles() {
+  if (remoteOnly || !nativeMini?.profileList) throw new Error('MiniBrowser is not available in this Work.');
+  return nativeMini;
+}
+async function openProfileTab(record, profile, url) {
+  const mini = miniProfiles();
+  if (record.win.isDestroyed()) throw new Error('Open a Work window first.');
+  if (remote.blocksLocal(record) || remote.mode(record) === 'remote') throw new Error('Work Remote is using this window.');
+  const { tab, profile: chosen } = await mini.openProfileTab(profile, url);
+  try {
+    await new Promise((resolve, reject) => {
+      const content = tab.content;
+      let timer;
+      const done = error => {
+        clearTimeout(timer);
+        content.removeListener('did-navigate', loaded);
+        content.removeListener('did-fail-load', failed);
+        content.removeListener('destroyed', gone);
+        if (error) reject(error); else resolve();
+      };
+      const loaded = () => done();
+      const failed = (_event, code, description, _url, mainFrame) => {
+        if (mainFrame && code !== -3) done(new Error(`The page could not be opened (${description || code}).`));
+      };
+      const gone = () => done(new Error('The tab closed before its page opened.'));
+      if (canMoveNativeTab(tab)) return resolve();
+      if (content.isDestroyed()) return reject(new Error('The tab closed before its page opened.'));
+      timer = setTimeout(() => done(new Error('The page did not open within 30 seconds.')), 30000);
+      content.on('did-navigate', loaded);
+      content.on('did-fail-load', failed);
+      content.once('destroyed', gone);
+    });
+    if (record.win.isDestroyed() || !windows.has(record.win.id)) throw new Error('The Work window closed.');
+    moveNativeTab(record, tab, true);
+  } catch (error) {
+    // The tab was only for Work: it doesn't stay behind in MiniBrowser.
+    if (!tab.workDock && !tab.content.isDestroyed() && tab.owner.items.includes(tab)) {
+      tab.owner.close(tab.id, { focus: false }).catch(() => {});
+    }
+    throw error;
+  }
+  return { id: tab.content.id, profile: chosen };
 }
 
 ipcMain.handle('mini-browser:native', async (event, action, args) => {
@@ -1168,6 +1229,14 @@ const notifications = createTerminalNotifications({ appearance, openTerminal(win
   focusWindow(win);
   win.webContents.send('pty:open', id);
 } });
+// The task list (task-manager/DESIGN.md): its floating window (Ctrl+Alt+T), its clock, runs and Check as
+// Work Chat conversations in a folder's window (phoneUnit: opened hidden in the tray if it has none).
+// Not in Work Remote's lite app; on test data only with WORK_TASKS_DREAMING (tasks.cjs findList).
+// Memory setup is Dreaming's, which Work Remote doesn't ship: loaded only here, in the full app.
+if (!remoteOnly) tasks = createTasks({ state, appearance, isolated, packaged: app.isPackaged,
+  memorySetup: require('../../dreaming/electron/memory-setup.cjs'),
+  chatIn: (folder) => phoneUnit(folder),
+  openChat: (unit, open) => { const drawn = whenChatDrawn(unit, 400); unit.win.webContents.send('app:chat', open); drawn.then(() => showUnit(unit)); } });
 const terminals = startTerminals({
   handleWork, onWork, ownRecord, env: windowId => ({ ...bridge.env(windowId), ...typedClaudeAlerts() }), agentBin: path.join(SCRIPTS, 'agent-bin'),
   // No pop-up for a terminal she's looking at: in view, in the focused, unminimized window.
@@ -1216,6 +1285,12 @@ const sideFolder = (e, folder) => {
 handleWork('chat:list', (e, account, folder) => {
   const list = chats.list(sideFolder(e, folder), chatAccount(account));
   return e[delegated] ? list.map(c => ({ ...c, first: c.first.map(t => t.slice(0, REMOTE_FIRST)) })) : list;
+});
+// A conversation by its ID, in any folder and either profile (the sidebar's search). Only on this PC
+// itself: through Work Remote or a phone it would look in the wrong PC's transcripts, so it finds nothing.
+handleWork('chat:find', (e, id) => {
+  if (e[delegated] || remote.mode(ownRecord(e)) === 'remote') return null;
+  return chats.find(id);
 });
 // Through Work Remote, a smaller piece at a time (one message carries it).
 // Through Work Remote a piece at most REMOTE_READ; to her phone (Work Chat Android, compressed on its way:
@@ -1365,8 +1440,10 @@ handleWork('chat:plugin', (_e, account, action, id) => chatPlugins.plugin(chatAc
 handleWork('chat:servers', (e, account) => chatPlugins.servers(chatAccount(account), claudeWorkspace(e)));
 handleWork('chat:server', (e, account, name, on) => chatPlugins.setServer(chatAccount(account), claudeWorkspace(e), name, on === true));
 // An image she attached in Chat (pasted or dropped): a temp PNG whose path, pasted on its own, Claude
-// Code takes as an image, as from its terminal (paste-images.cjs). Saved just before it's pasted.
-const chatImages = pasteImages();
+// Code takes as an image, as from its terminal (paste-images.cjs). Saved just before it's pasted, and
+// kept a minute: a message can hold many, so up to 100 at once (as many as one request to Claude
+// takes), 512 MB in all.
+const chatImages = pasteImages({ files: 100, bytes: 512 * 1024 * 1024 });
 // Through Work Remote it comes as base64 (the PC in control fitted it, as a terminal paste).
 const chatImageBytes = bytes => (bytes instanceof Uint8Array ? Buffer.from(bytes)
   : typeof bytes === 'string' && bytes.length <= REMOTE_IMAGE_BASE64 ? Buffer.from(bytes, 'base64') : null);
@@ -1451,6 +1528,10 @@ handleWork('claude-manager:launch', (e, config, size, session) => {
 // Computer use (the work-computer tools): off until she turns it on in the browser panel's … menu.
 const computer = createComputer({ state, appearance, terminals, workExecutable,
   inRemote: record => remote.controlled(record) || remote.mode(record) === 'remote' });
+// Start at sign-in (Settings › General): the Run key in the installed Work, a state field elsewhere.
+const signIn = createSignIn({ app, state, workExecutable, real: app.isPackaged && !isolated && !remoteOnly && isWin });
+handleWork('app:sign-in', (e) => { if (e[delegated]) throw new Error('Only on this PC.'); return signIn.get(); });
+handleWork('app:set-sign-in', (e, on) => { if (e[delegated]) throw new Error('Only on this PC.'); return signIn.set(on === true); });
 handleWork('computer:status', () => computer.status());
 handleWork('computer:set', (e, on) => computer.setEnabled(on === true));
 handleWork('computer:clear-approvals', () => computer.clearApprovals());
@@ -1458,6 +1539,7 @@ handleWork('computer:settings', () => computer.settings());
 handleWork('computer:set-settings', (e, patch) => computer.setSettings({
   neverShare: Array.isArray(patch?.neverShare) ? patch.neverShare.slice(0, 100).map(String) : undefined,
   browserUse: typeof patch?.browserUse === 'boolean' ? patch.browserUse : undefined,
+  approveAll: typeof patch?.approveAll === 'boolean' ? patch.approveAll : undefined,
 }));
 handleWork('computer:running-apps', () => computer.runningApps());
 handleWork('computer:log', () => computer.log());
@@ -1465,7 +1547,7 @@ handleWork('computer:clear-log', () => computer.clearLog());
 // Claude's browser and computer-use tools work through Work Remote too: Claude Code runs on the host,
 // and acts on the host's pages and screen while another PC controls it (her ask, 2026-12-03).
 const bridge = startAgentBridge({ workData, fixture: isolated ? workData : undefined, scripts: SCRIPTS, windows, terminals, servers,
-  computer });
+  computer, profiles: { list: () => miniProfiles().profileList(), open: openProfileTab } });
 const files = startFiles({ handleWork, isAppWindow, senderWindow, sameDir, scripts: SCRIPTS,
   canOperate: e => !remote.blocksLocal(recordOf(e.sender)),
   canWatch: (e, folder) => { const r = ownRecord(e); return remote.mode(r) !== 'remote' && (!remote.blocksLocal(r) || sameDir(r?.workspace, folder)); },
@@ -1539,7 +1621,7 @@ workReady.catch(error => {
     quitIfIdle();
   } else console.error(error);
 });
-app.on('before-quit', () => { appQuitting = true; notifications.close(); computer.close(); });
+app.on('before-quit', () => { appQuitting = true; notifications.close(); computer.close(); tasks?.close(); });
 app.on('will-quit', () => {
   remote.shutdown();
   servers.stopAll();
@@ -1558,6 +1640,8 @@ if (process.env.MINI_BROWSER_TEST === '1') {
     sameBrowser: (a, b) => { const x = windows.get(a)?.browserSession, y = windows.get(b)?.browserSession; return !!x && x === y; },
     hasBrowser: (id) => !!windows.get(id)?.browserSession,
   };
+  // The task list's window, pop-ups and clock (tasks.cjs).
+  global.__workTasks = tasks && { ...tasks.test, toggle: tasks.toggle, tick: tasks.tick, error: tasks.error };
 }
 return {
   moveToWork,

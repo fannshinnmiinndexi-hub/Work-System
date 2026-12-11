@@ -66,6 +66,7 @@ function createRemoteWorkspace({ routes, workData, sameDir, run, terminals, lock
   controlEnded = () => {}, controlStarted = () => {}, browser = null, chatFolder = () => null }) {
   let service;
   const modes = new WeakMap(); // record -> its last mode (onState)
+  const stallAsking = new WeakSet(); // windows asked about a late answer now
   const jobs = new Map(); // SLOW calls running on this host: id -> { record, done, value, error }
   function send(record, channel, ...args) {
     if (record && !record.win.isDestroyed()) record.win.webContents.send(channel, ...args);
@@ -74,6 +75,9 @@ function createRemoteWorkspace({ routes, workData, sameDir, run, terminals, lock
   // while it isn't the one in front (her report: no one saw the question).
   function asked(record) {
     send(record, 'remote:control', { type: 'control', ask: true });
+    flash(record);
+  }
+  function flash(record) {
     const { win } = record;
     if (win.isDestroyed() || win.isFocused() || !win.isVisible()) return;
     win.flashFrame(true);
@@ -120,6 +124,8 @@ function createRemoteWorkspace({ routes, workData, sameDir, run, terminals, lock
   const store = () => storeRemoteAccounts(workData, safeStorage, sameDir);
   const backend = () => service ??= (accounts => createRemoteService({
     routes, store: accounts, direct,
+    // Tests only: a shorter wait for a late answer (remote-service.cjs ANSWER_WAIT).
+    answerWait: (process.env.MINI_BROWSER_TEST === '1' && Number(process.env.WORK_REMOTE_ANSWER_WAIT)) || undefined,
     network: easytier ? createWorkNetwork({ store: accounts, binary: easytier, pidFile: path.join(workData, 'work-network.pid') }) : null,
     onState(record, state) {
       // A session starts (this window controls another PC, or is controlled): its pop-ups from before go.
@@ -141,6 +147,10 @@ function createRemoteWorkspace({ routes, workData, sameDir, run, terminals, lock
       if (state.mode === 'controlled') lock(record);
       else if (state.mode === 'local') record.menuDone?.(null);
       send(record, 'remote:state', state);
+      // A late answer: stop or wait? (remote-service.cjs ANSWER_WAIT). Flashes once each time it asks.
+      const asking = !!state.stalled?.asking;
+      if (asking && !stallAsking.has(record)) flash(record);
+      if (asking) stallAsking.add(record); else stallAsking.delete(record);
     },
     onEvent(record, data) {
       if (data.type === 'pointer') { const value = cleanPointer(data.value); if (value && inSession(record)) send(record, 'remote:pointer', value); return; }
@@ -497,7 +507,7 @@ function createRemoteWorkspace({ routes, workData, sameDir, run, terminals, lock
       if (Object.hasOwn(CONTROL, name) && record?.remoteEnabled && !record.closing) return CONTROL[name](record, ...args);
       if (mode(record) === 'viewed') throw new Error('Work Remote is unavailable in this window.');
       if (!record?.remoteEnabled || controlled(record) || record.closing) throw new Error('Work Remote is unavailable in this window.');
-      if (['createAccount', 'share', 'login', 'disconnect', 'state'].includes(name)) return backend()[name](record, ...args);
+      if (['createAccount', 'share', 'login', 'disconnect', 'keepWaiting', 'state'].includes(name)) return backend()[name](record, ...args);
       if (Object.hasOwn(IN_CONTROL, name)) return IN_CONTROL[name](record, ...args);
       if (!METHODS.has(name)) throw new Error('Unknown Work Remote method.');
       return backend()[name](...args);

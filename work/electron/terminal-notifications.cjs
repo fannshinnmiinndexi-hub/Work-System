@@ -3,6 +3,8 @@
 const { BrowserWindow, ipcMain, screen } = require('electron');
 const path = require('node:path');
 
+const WIDTH = 352;
+
 function createTerminalNotifications({ appearance, openTerminal }) {
   const alerts = new Map();
   let popup;
@@ -10,6 +12,7 @@ function createTerminalNotifications({ appearance, openTerminal }) {
   let timer;
   let shown;
   let closing = false;
+  let fitLate;
 
   function current() { return alerts.values().next().value; }
   function dismiss(item) {
@@ -23,7 +26,7 @@ function createTerminalNotifications({ appearance, openTerminal }) {
     if (!item) { popup?.hide(); shown = null; return; }
     if (!popup) {
       popup = new BrowserWindow({
-        width: 352, height: 108, frame: false, show: false, alwaysOnTop: true, skipTaskbar: true,
+        width: WIDTH, height: 108, frame: false, show: false, alwaysOnTop: true, skipTaskbar: true,
         resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
         backgroundColor: appearance().colours.work.bg,
         webPreferences: { preload: path.join(__dirname, 'terminal-notification-preload.cjs'), sandbox: true },
@@ -37,16 +40,30 @@ function createTerminalNotifications({ appearance, openTerminal }) {
     try { await loaded; } catch { window.destroy(); return; }
     if (popup !== window || window.isDestroyed() || current() !== item) return;
     if (item.win.isDestroyed()) { dismiss(item); return; }
-    const display = screen.getDisplayMatching(item.win.getNormalBounds()).workArea;
-    const [width, height] = window.getSize();
-    window.setPosition(display.x + display.width - width - 16, display.y + display.height - height - 16);
+    shown = item;
     window.webContents.send('terminal-notification:show', {
       title: item.title, label: item.label, button: item.button, colors: appearance().colours.work.vars,
     });
-    if (!window.isVisible()) window.showInactive();
-    shown = item;
+    // It shows once the page has measured what it says (fit); if it doesn't say, at its first size.
+    clearTimeout(fitLate);
+    fitLate = setTimeout(() => place(108), 800);
     timer = setTimeout(() => dismiss(item), item.kind === 'permission' ? 20000 : 7500);
   }
+  // At the bottom right of its window's screen, as tall as its text: set each time it shows, at that
+  // screen's scale (her report, 2026-12-11: the window came out taller than the card in it).
+  function place(height) {
+    clearTimeout(fitLate);
+    const window = popup, item = shown;
+    if (!window || window.isDestroyed() || !item || item.win.isDestroyed()) return;
+    height = Math.max(60, Math.min(240, Math.round(height)));
+    const display = screen.getDisplayMatching(item.win.getNormalBounds()).workArea;
+    window.setBounds({ x: display.x + display.width - WIDTH - 16, y: display.y + display.height - height - 16, width: WIDTH, height });
+    if (!window.isVisible()) window.showInactive();
+  }
+  ipcMain.on('terminal-notification:fit', (event, height) => {
+    if (!popup || event.sender !== popup.webContents || event.senderFrame !== event.sender.mainFrame) return;
+    if (typeof height === 'number' && Number.isFinite(height)) place(height);
+  });
   ipcMain.on('terminal-notification:action', (event, action) => {
     if (!popup || event.sender !== popup.webContents || event.senderFrame !== event.sender.mainFrame) return;
     const item = shown;
@@ -78,6 +95,7 @@ function createTerminalNotifications({ appearance, openTerminal }) {
     close() {
       closing = true;
       clearTimeout(timer);
+      clearTimeout(fitLate);
       alerts.clear();
       popup?.destroy();
     },

@@ -190,6 +190,29 @@ export class RemoteUI {
   }
   closeAsk() { this.asking?.remove(); this.asking = null; }
 
+  // An answer from the host is late (remote-service.cjs ANSWER_WAIT, her ask): in the middle of the
+  // window, stop the session or wait. Waiting, the service checks again every few minutes and asks
+  // again only if nothing came from the host meanwhile; the card goes once the answers are in.
+  stallCard(stall, host) {
+    if (!stall?.asking) { this.stalling?.remove(); this.stalling = null; return; }
+    if (this.stalling) return;
+    const who = host || 'The other PC';
+    const stop = () => { this.stallCard(null); this.disconnect(); };
+    const wait = () => { this.stallCard(null); this.service.keepWaiting().catch(error => this.app.toast(plain(error))); };
+    const card = h('div.rm-stall-card', { role: 'alertdialog', 'aria-modal': 'true', 'aria-labelledby': 'rm-stall-title' },
+      h('div.rm-stall-head', null, icon('unplug', 20),
+        h('b', { id: 'rm-stall-title', text: `${who} hasn't answered for over ${stall.after} seconds` })),
+      h('p.rm-stall-text', { text: 'The connection may be dead. Or a large file is still on its way over a slow link.' }),
+      h('p.rm-stall-text', { text: `If you wait, Work checks every ${stall.recheck} minutes and asks again only if nothing came from ${who}.` }),
+      h('div.rm-stall-buttons', null,
+        h('button.btn', { type: 'button', onclick: stop }, 'Stop'),
+        h('button.btn.primary', { type: 'button', onclick: wait }, 'Wait')));
+    this.stalling = h('div.rm-stall', null, card);
+    this.stalling.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); wait(); } });
+    document.body.append(this.stalling);
+    card.querySelector('.primary').focus();
+  }
+
   async pillMenu() {
     if (this.mode === 'shared') return this.open('shared');
     if (this.mode === 'viewed') {
@@ -344,6 +367,7 @@ export class RemoteUI {
   disconnect() { return this.service.disconnect().catch(error => this.app.toast(error.message)); }
 
   changed(state) {
+    this.stallCard(state.mode === 'remote' ? state.stalled : null, state.session?.host);
     const previous = this.mode, wasWatching = this.watching;
     const session = this.session;
     this.account = state.account;

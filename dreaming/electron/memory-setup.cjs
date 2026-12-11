@@ -6,7 +6,7 @@
 // change, then --yes once the user agrees.
 //
 // A memory folder's code and docs are replaced; files that change are kept in backup/ first, and
-// nothing is deleted. The memory itself (store, dreams, profile, milestones, diary) is never touched.
+// nothing is deleted. The memory itself (store, dreams, profile, milestones, diary, wake-up.md) is never touched.
 // Nesting is the memory system's own rule: a session belongs to the nearest .dreaming above it.
 const fs = require('node:fs');
 const os = require('node:os');
@@ -17,7 +17,8 @@ const { randomUUID } = require('node:crypto');
 // written: a new memory's folder failed that way once in a test run (3.0). Each rename tries again briefly.
 const { renameRetry } = require('../../src/rename-retry.cjs');
 
-const PRIVATE = new Set(['store', 'dreams', 'profile', 'milestones', 'diary', 'backup']);
+// A memory's own: never in a copy of the system, never replaced by setup (the task list, tasks/, too).
+const PRIVATE = new Set(['store', 'dreams', 'profile', 'milestones', 'diary', 'wake-up.md', 'backup', 'tasks']);
 const HOOK_MEM = /"([^"]+\/bin\/mem\.py)"/g;
 
 // Where setup's parts are: beside the app when installed; overridable for tests and copies.

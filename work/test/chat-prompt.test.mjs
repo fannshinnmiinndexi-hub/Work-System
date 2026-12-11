@@ -206,3 +206,63 @@ test('"Resume this conversation?" at start-up is a question with its two options
   assert.match(q.question, /inactive for 1d 0h 52m .* about 5% of your 5-hour usage limit\.$/);
   assert.deepEqual(q.options.map((o) => [o.n, o.label.split('  ')[0], o.on]), [[1, 'Resume', true], [2, 'Start a new conversation', false]]);
 });
+
+// Her report, 2026-12-11 (Claude Code 2.1.345): an AskUserQuestion of several paragraphs is drawn
+// behind a bar, "│ " on each row and a bare "│" for a blank one. The card showed the bars and ran the
+// paragraphs together. Her question as it was asked, wrapped as its card shows it was (134 characters
+// after the bar), at 140 columns. Now: no bars, a blank line between paragraphs, the wrapped rows
+// joined again; a line break of its own stays; without the bars it reads the same.
+test('a question of several paragraphs: no bars, its paragraphs and line breaks kept', () => {
+  const asked = [
+    'Task manager v1, before I code it. OK to build this?',
+    '1. task-manager/ (Python): the log in .dreaming/tasks/log.jsonl (each change with who made it: you, or the agent and its session), the list drawn from it, a pipe for Work, and `mem task` (list, add, change, tick, close, show, log; --suggest when the agent isn\'t sure). An agent\'s start note gets the items agents owe and anything overdue (at most ~10 lines). Setup ships it with the memory system.',
+    '2. The window: its own frameless window, Alt+H, collapses to a thin bar, on-top switch, drag anywhere. Shows today (timed items, habits with ticks, running reminders), open loops, and waiting-on with passed check-bys marked overdue, plus agents\' suggestions to accept or decline. Every field editable; a time or check-by an agent set is marked as its guess.',
+    '3. The clock, in Work: pop-ups for your items (sound optional; Done / OK); interval reminders while started, optionally only between two times; one missed note when Work starts. Runs start at their time as a Work Chat conversation in the item\'s folder (else the folder holding .dreaming), with its first message and a permission mode (Manual = asked while it runs; Accept edits / Auto / Bypass = given ahead). A missed run waits for Start or Skip. Check opens a new conversation that looks into the item and updates it.',
+    'One limit: runs and Check start Claude Code only, since Work Chat runs Claude Code. Items owed by Codex or Grok are listed but not started.',
+  ].join('\n\n');
+  const cols = 140;
+  // Claude Code's wrapping: by words, each of the question's own lines on its own rows.
+  const wrap = (text, width) => text.split('\n').flatMap((line) => {
+    const rows = [''];
+    for (const w of line.split(' ').filter(Boolean)) {
+      if (rows.at(-1) && rows.at(-1).length + 1 + w.length > width) rows.push(w);
+      else rows[rows.length - 1] += (rows.at(-1) ? ' ' : '') + w;
+    }
+    return rows;
+  });
+  const screen = (text, bar) => [
+    '● Read(task-manager/DESIGN.md)',
+    '─'.repeat(cols),
+    ' ☐ Scope',
+    '',
+    ...wrap(text, bar ? cols - 6 : cols - 4).map((r) => (bar ? (r ? '│ ' + r : '│') : r)),
+    '',
+    '❯ 1. Build it as written (Recommended)',
+    '     All three parts as above, with the Claude-Code-only limit for runs.',
+    '  2. Leave out suggestions',
+    '     As written, but without --suggest and the accept/decline in the window, for now.',
+    '  3. Type something.',
+    '─'.repeat(cols),
+    '  4. Chat about this',
+    '',
+    'Enter to select · ↑/↓ to navigate · Esc to cancel',
+  ];
+  // Her card's rows, as it showed them (│ where a row began): the same wrapping.
+  const rows = wrap(asked, cols - 6);
+  assert.equal(rows[2], '1. task-manager/ (Python): the log in .dreaming/tasks/log.jsonl (each change with who made it: you, or the agent and its session), the');
+  assert.equal(rows[3], 'list drawn from it, a pipe for Work, and `mem task` (list, add, change, tick, close, show, log; --suggest when the agent isn\'t sure).');
+  const lineBreak = 'Pick one:\nA or B, as you like.\nShort lines stay apart.';
+  for (const bar of [true, false]) {
+    const p = parsePrompt(screen(asked, bar), cols);
+    assert.equal(p.header, '☐ Scope');
+    assert.equal(p.question, asked, bar ? 'with the bars' : 'without them');
+    assert.deepEqual(p.body, []);
+    assert.deepEqual(p.options.map((o) => [o.n, o.label, o.on]), [
+      [1, 'Build it as written (Recommended)', true], [2, 'Leave out suggestions', false], [3, 'Type something.', false], [4, 'Chat about this', false],
+    ]);
+    assert.equal(parsePrompt(screen(lineBreak, bar), cols).question, lineBreak);
+  }
+  // Wrapped where a word ends in a hyphen: joined with none.
+  assert.equal(parsePrompt([' ☐ Id', '', '│ ' + 'x'.repeat(125) + ' c8811782-', '│ c4b1', '', '❯ 1. Yes', '  2. No', '', 'Esc to cancel'], cols).question,
+    'x'.repeat(125) + ' c8811782-c4b1');
+});

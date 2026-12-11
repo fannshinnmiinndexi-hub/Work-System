@@ -1,6 +1,8 @@
 """The day's session: one the user opens to summarize the day's sessions ("/summarize"), or to
 import the summaries into memory ("wrap up"), or both, maybe with different models. A day's
-session is never memory.
+session is on no list and no other session summarizes it; the user sometimes corrects memory
+there, so it may summarize itself (`mem summary prepare --session <ME> --self`), keeping only what
+the user said or decided in it. Otherwise it stays out of memory.
 
   start   mark this session as the day's; list the sessions not yet summarized
   status  the sessions still to summarize
@@ -48,7 +50,7 @@ def _local_time(ts: str) -> str:
 
 def open_sessions(store: Store) -> list[dict]:
     """Every session with entries no summary or skip has read yet, oldest first.
-    The day's own sessions are left out: they are never memory."""
+    The day's own sessions are left out: only each one itself summarizes it (--self)."""
     st = store.state()
     tok = store.tokenizer()
     out = []
@@ -111,7 +113,8 @@ def format_sessions(sessions: list[dict], me: str, limit: int = BATCH_TOKENS) ->
     total = sum(s.get("tokens", 0) for s in sessions)
     groups = batches([s for s in sessions if not s.get("error")], limit)
     lines = [f"{len(sessions)} session(s) not yet summarized, {total:,} record tokens "
-             f"(this one, {me}, is the day's and stays out of memory):"]
+             f"(this one, {me}, is the day's: it stays out of memory unless it summarizes itself, "
+             f"mem summary prepare --session {me} --self, for what the user said or corrected here):"]
     for s in sessions:
         if s.get("error"):
             lines.append(f"- {s['session']}: its record could not be read ({s['error']})")

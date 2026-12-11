@@ -418,7 +418,7 @@ class State:
         pass
 
     def _op_day(self, e):
-        # the session that wraps up the day: it runs the update and is never memory itself
+        # the session that wraps up the day: it runs the update; only it may summarize itself (--self)
         self.day_sessions.add(e["session"])
 
     def _op_skip(self, e):
@@ -446,7 +446,7 @@ class State:
 # Rolling back (the user's alone, in memtool): a `revert` entry undoes the memory's changes
 # after entry `to`, and an `unrevert` entry takes a revert back. The undone entries stay in
 # the log, so nothing is deleted; replay leaves them out. The user's own settings, the marks
-# of the day's sessions (never memory either way), sealing and the records of notes, scores
+# of the day's sessions (marks, not memory), sealing and the records of notes, scores
 # and evaluations are kept.
 UNDOABLE = {"wrapup", "place", "move", "archive", "version", "use", "area", "night", "skip", "unskip"}
 CONTROL = {"revert", "unrevert"}

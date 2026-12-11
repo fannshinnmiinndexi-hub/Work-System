@@ -80,6 +80,15 @@ const TOOLS = [
     } },
   },
   {
+    name: 'browser_profiles',
+    description: "MiniBrowser's profiles, which hold the user's sign-ins (Work's own tabs have none): list them (id, name, which is active, how many MiniBrowser windows it has open), or open a URL as a new tab of Work's browser panel with one profile's sign-ins and cookies (the active profile if none is given). The tab is selected and the other tools then act on it, without opening the panel or showing MiniBrowser; browser_tabs lists it with fromMiniBrowser. It never takes a tab the user has open. Pages there are the user's own accounts: ask the user before anything that sends, posts, buys or deletes. Password fields are still refused.",
+    inputSchema: { type: 'object', properties: {
+      action: { type: 'string', enum: ['list', 'open'], description: 'Default list' },
+      profile: { type: 'string', description: 'For open: the profile\'s id or name from list (default: the active profile)' },
+      url: { type: 'string', description: 'For open: an http(s) URL' },
+    } },
+  },
+  {
     name: 'browser_press',
     description: "Press a key in Work's browser tab, or type text, into the focused element or the one given (by ref, label or CSS selector, as for browser_fill). Keys: Enter, Escape, Tab, Backspace, Delete, ArrowUp/Down/Left/Right, Home, End, PageUp, PageDown, Space, F1-F12, a single character, with modifiers like \"Control+A\" or \"Shift+Tab\". Typing sends the text as typed input (for search boxes with suggestions, where browser_fill is not enough); give text and key together to type and then press (e.g. text \"weather\", key \"Enter\"). Waits for any page load, then returns the URL and title. Password fields are refused. Ask the user before anything that sends, posts, buys or deletes.",
     inputSchema: { type: 'object', properties: {
@@ -148,7 +157,7 @@ const TOOLS = [
   },
 ];
 
-const INSTRUCTIONS = "Use Work's live browser tabs with the panel open or closed, including when Work is minimized or hidden. Ordinary actions never open the panel, reveal the window or take focus. Use browser_open_panel only to explicitly show the browser panel, work_panel to show or hide the files, terminal or browser panel when the user asks, work_open_file to show the user a file or folder, and work_terminal to run commands where the user sees them. Dev servers come from .work/launch.json and .claude/launch.json.";
+const INSTRUCTIONS = "Use Work's live browser tabs with the panel open or closed, including when Work is minimized or hidden. Ordinary actions never open the panel, reveal the window or take focus. Use browser_open_panel only to explicitly show the browser panel, work_panel to show or hide the files, terminal or browser panel when the user asks, work_open_file to show the user a file or folder, and work_terminal to run commands where the user sees them. For a site that needs the user's sign-in, open it with browser_profiles. Dev servers come from .work/launch.json and .claude/launch.json.";
 
 // work-computer: the same pipe, for `work-mcp.exe --computer` (computer.cjs does the work).
 const COMPUTER_NOT_IN_WORK = 'This agent is not running in a Work terminal, so computer use through Work is not available. Start the agent from a terminal inside Work.';
@@ -162,7 +171,7 @@ const COMPUTER_TOOLS = [
   },
   {
     name: 'request_access',
-    description: "Ask the user to let this agent see (level \"look\", the default) or use (level \"use\": act, click, type and press keys, which includes looking) one or more apps, for as long as this terminal stays open. Work shows the user a pop-up with the apps and your reason and waits up to 50 seconds. Name each app as list_windows shows it (its name or program file) or give a window id. Returns which apps were approved, refused, never shared, look-only (browsers: use the work-browser tools for web pages) or not running. Ask only for what the task needs, at the lowest level it needs, and not again after a refusal unless the user says so.",
+    description: "Ask the user to let this agent see (level \"look\", the default) or use (level \"use\": act, click, type and press keys, which includes looking) one or more apps, for as long as this terminal stays open. Work shows the user a pop-up with the apps and your reason and waits up to 50 seconds (unless the user approves every app in Work, which answers at once). Name each app as list_windows shows it (its name or program file) or give a window id. Returns which apps were approved, refused, never shared, look-only (browsers: use the work-browser tools for web pages) or not running. Ask only for what the task needs, at the lowest level it needs, and not again after a refusal unless the user says so.",
     inputSchema: { type: 'object', properties: {
       apps: { type: 'array', items: { type: 'string' }, description: 'App names, program files or window ids from list_windows' },
       reason: { type: 'string', description: 'One short sentence for the user: why you need these apps' },
@@ -323,6 +332,7 @@ async function callTool(call, name, args = {}) {
     browser_fill: { action: 'fill', ref: args.ref, label: args.label, selector: args.selector, nth: args.nth, value: args.value },
     browser_scroll: { action: 'scroll', direction: args.direction, pages: args.pages, ref: args.ref, paneRef: args.paneRef, paneSelector: args.paneSelector },
     browser_tabs: { action: 'tabs', tab: args.action, index: args.index, url: args.url },
+    browser_profiles: { action: 'profiles', op: args.action || 'list', profile: args.profile, url: args.url },
     browser_press: { action: 'press', key: args.key, text: args.text, ref: args.ref, label: args.label, selector: args.selector, nth: args.nth },
     browser_wait: { action: 'wait', text: args.text, selector: args.selector, changedFrom: args.changedFrom, timeout: args.timeout },
     browser_console: { action: 'console', errorsOnly: args.errorsOnly, clear: args.clear },

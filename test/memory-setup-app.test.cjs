@@ -104,9 +104,11 @@ async function run() {
     assert.equal(codex.length, 3);
     assert.equal(fs.readdirSync(path.join(home, '.grok', 'rules')).filter(f => f.startsWith('dreaming-')).length, 3);
     assert.ok(fs.existsSync(path.join(home, '.claude', 'skills', 'people', 'SKILL.md')));
+    assert.ok(fs.existsSync(path.join(home, '.claude', 'skills', 'wake-up', 'SKILL.md')), 'The wake-up skill is installed with the others');
     // The start note an agent gets names that Python too.
     const note = execFileSync(bundlePython, ['-X', 'utf8', '-W', 'ignore', path.join(memA, 'bin', 'mem.py'), 'start', '--agent', 'test'], { cwd: projA, env: { ...process.env, ...homeEnv }, encoding: 'utf8' });
     assert.ok(note.includes(`mem = ${posix(bundlePython)} "${posix(memA)}/bin/mem.py"`), note.slice(0, 600));
+    assert.ok(note.includes('When the user says "wake me up": use the wake-up skill.'), 'The start note names the wake-up skill');
     const lead = execFileSync(bundlePython, [path.join(memA, 'bin', 'mem.py'), 'reach', 'amber loom'],
       { cwd: projA, env: { ...process.env, ...homeEnv }, encoding: 'utf8' });
     assert.match(lead, /^No lead\./, 'Updated memory includes the opt-in recall command');

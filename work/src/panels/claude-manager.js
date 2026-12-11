@@ -49,7 +49,7 @@ const SAMPLE_CATALOG = {
   ],
   skills: [
     ...['call-agents', 'diary', 'dream', 'localize', 'localize-music-digest', 'localize-video-digest', 'milestones',
-      'music-digest', 'people', 'profile', 'summarize', 'video-digest', 'wrap-up'].map((id) => ({ id, group: 'Yours' })),
+      'music-digest', 'people', 'profile', 'summarize', 'video-digest', 'wake-up', 'wrap-up'].map((id) => ({ id, group: 'Yours' })),
     ...['deep-research', 'design', 'slides', 'dataviz', 'whiteboard', 'code-review', 'simplify', 'debug', 'verify',
       'batch', 'loop', 'schedule', 'claude-api', 'update-config', 'doctor'].map((id) => ({ id, group: 'Bundled' })),
     ...['docx', 'pdf', 'pptx', 'xlsx', 'computer-use', 'chrome-browser', 'skill-creator'].map((s) => ({ id: 'anthropic-skills:' + s, group: 'Anthropic' })),

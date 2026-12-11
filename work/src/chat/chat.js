@@ -30,6 +30,8 @@ import { chime } from './chime.js';
 import { linkPaths, resolvePath, protectPaths, BROWSER_FILE } from './paths.js';
 import './chat.css';
 import './phone.css';
+// A Claude Code session ID, as the sidebar's search takes one (lower case: the search's query is).
+const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 addIcons({ 'circle-user': CircleUserRound, 'message-circle': MessageCircle, 'arrow-down': ArrowDown, 'arrow-up': ArrowUp, 'loader-circle': LoaderCircle, info: Info, warn: TriangleAlert, archive: Archive, split: Split, 'rotate-ccw': RotateCcw,
   'corner-down-left': CornerDownLeft, pencil: Pencil, quote: TextQuote, puzzle: Puzzle, plug: Plug, slash: SquareSlash, paperclip: Paperclip, reply: Reply,
@@ -174,7 +176,7 @@ export class ChatView {
     // with it (phoneStart); Claude Code, its terminals and Chat's saved state are the PC's.
     this.phone = !!app.info?.phone;
     this.sessions = new Map(); // id -> session (see session())
-    this.current = null;       // the session shown; null: a new conversation (the greeting)
+    this.current = null;       // the session shown; null: a new conversation (the greeting). See the setter.
     this.list = [];            // this folder's conversations, from chat-sessions.cjs
     this.picked = new Set(); this.pickFrom = null; // rows picked with Ctrl or Shift (pickRow)
     this.archived = new Set(); // IDs taken off the list (archive())
@@ -272,12 +274,16 @@ export class ChatView {
       else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); this.hideSelBar(true); }
       else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c' && this.selInput.selectionStart === this.selInput.selectionEnd) { e.preventDefault(); this.copySelection(); } // nothing of hers picked: the quote
     });
-    this.selInput.addEventListener('blur', () => setTimeout(() => { if (!this.selBar.contains(document.activeElement)) this.hideSelBar(); }, 0));
+    // Once open, the reply box stays while she does other things, the focus elsewhere: a path clicked in a reply,
+    // Files, a selection in the terminal or the conversation, scrolling (her ask, 2026-12-11: she copies a path in
+    // and pastes it). It closes only on Esc, on Enter, on a click on empty space (emptyClick), or when another
+    // conversation is shown (the `current` setter).
     this.selReply = h('div.chat-reply', { role: 'dialog', 'aria-label': 'Reply to this', hidden: true },
       this.selQuote,
       h('div.chat-reply-row', null, this.selInput)); // Ask aside and Copy stay on the first bar only
     this.selBar = h('div.chat-selbar', { hidden: true }, this.selTools, this.selReply);
-    this.selBar.addEventListener('mousedown', (e) => { if (e.target !== this.selInput) e.preventDefault(); }); // the box keeps the focus
+    // The bar keeps the focus where it is; a click on the reply box's quote puts it back in her reply.
+    this.selBar.addEventListener('mousedown', (e) => { if (e.target !== this.selInput) { e.preventDefault(); if (this.replyOpen) this.selInput.focus({ preventScroll: true }); } });
     // Side chats of the conversation shown: a column on its right (makeAside), or, minimized, this pill.
     this.asideRecords = this.loadAsides(); // side chats she has written in, by ID (each conversation keeps its open ones in S.asides)
     this.asidePill = h('button.chat-aside-pill', { type: 'button', hidden: true, title: 'Show the side chats', onclick: () => this.minimizeAside(false) });
@@ -322,7 +328,15 @@ export class ChatView {
     this.scroller.addEventListener('touchcancel', lift, { passive: true });
     document.addEventListener('mouseup', () => { if (this.selecting) { this.selecting = false; this.onSelection(); } });
     document.addEventListener('selectionchange', () => { if (!this.selecting) this.onSelection(); });
-    new ResizeObserver(() => { this.placePin(); if (this.stick && !this.gliding) this.toBottom(false, true); else this.updateJump(); }).observe(this.scroller);
+    this.el.addEventListener('click', (e) => this.emptyClick(e));
+    // Esc with the focus nowhere in particular (after a click on a reply's text) closes the reply box too; in a
+    // box, the terminal or Files, Esc stays theirs (the reply box's own keydown takes it there).
+    window.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape' || !this.on || !this.replyOpen || (document.activeElement && document.activeElement !== document.body)) return;
+      if (this.pop || this.dialog || document.querySelector('.prompt-overlay, .popup-menu')) return;
+      e.preventDefault(); e.stopPropagation(); this.hideSelBar(true);
+    }, true);
+    new ResizeObserver(() => { this.placePin(); if (this.stick && !this.gliding) this.toBottom(false, true); else this.updateJump(); if (this.replyOpen) this.placeSelBar(true); }).observe(this.scroller);
     // What's shown growing late (images loading, Markdown and code laid out after the render's frame)
     // keeps a conversation at its end where it was: without this the view stayed put, the end moved
     // down, and switching back and forth drifted (her 2.6.6 test). The pin space isn't watched (placePin sets it).
@@ -331,7 +345,7 @@ export class ChatView {
     // The conversation and the side chat shown: selecting, links, and what she opens or closes,
     // which stays so (opened by the view, Transcript view: only a close is kept).
     for (const [turns, of] of [[this.turns, () => this.current], [this.aside.turns, () => this.shownAside()]]) {
-      turns.addEventListener('mousedown', (e) => { if (e.button === 0) { this.selecting = true; this.hideSelBar(); } });
+      turns.addEventListener('mousedown', (e) => { if (e.button === 0) { this.selecting = true; if (!this.replyOpen) this.hideSelBar(); } });
       turns.addEventListener('click', (e) => this.onClick(e, of()));
       turns.addEventListener('contextmenu', (e) => { const a = e.target.closest('a.chat-path'); if (a) { e.preventDefault(); this.pathMenu(a, { x: e.clientX, y: e.clientY }, of()); } });
       turns.addEventListener('toggle', (e) => {
@@ -660,6 +674,17 @@ export class ChatView {
     mode.querySelector('select').value = curMode;
     const notify = select('notify', [['all', 'Replies and approvals'], ['ask', 'Approvals only'], ['off', 'Never']]);
     const sound = toggle('sound');
+    // Start at sign-in (her ask, 2026-12-11): this PC's own, so not on the phone or through Work Remote.
+    let signIn = null;
+    if (!this.phone && !this.away && (this.app.remote?.mode || 'local') === 'local' && window.cw.app.signIn) {
+      signIn = h('input.chat-set-switch', { type: 'checkbox', role: 'switch', disabled: true });
+      window.cw.app.signIn().then((on) => { signIn.checked = on === true; signIn.disabled = false; }).catch(() => {});
+      signIn.onchange = async () => {
+        signIn.disabled = true;
+        try { signIn.checked = (await window.cw.app.setSignIn(signIn.checked)) === true; } catch (e) { this.report(e); signIn.checked = !signIn.checked; }
+        signIn.disabled = false;
+      };
+    }
     const awake = toggle('awake');
     // claudee shows when ~/.claudee is there (or it's the one in use).
     // Named as their commands are.
@@ -743,7 +768,8 @@ export class ChatView {
         field('Profile picture', picture, 'Beside your name in the sidebar.'),
         colorRow,
         field('Notifications', notify, 'For conversations and Work’s terminals, while you’re not looking at them.'),
-        field('Sound', sound, 'Play a sound with notifications.')]],
+        field('Sound', sound, 'Play a sound with notifications.'),
+        ...(signIn ? [field('Start at sign-in', signIn, 'Work starts in the tray when you sign in to Windows, with no window open.')] : [])]],
       // With one choice (no DeepSeek, no claudee) there's nothing to pick: the field doesn't show.
       ['Claude Code', [...(provider.querySelectorAll('option').length > 1 ? [field('Model provider', provider, 'For new conversations; their models are in the picker under the box. DeepSeek uses your DEEPSEEK_API_KEY (claude-deepseek-env.cmd) and the claude profile.')] : []),
         ...(account.querySelectorAll('option').length > 1 ? [field('Profile', account, 'For new conversations, the list and plan usage. Each conversation keeps its own.')] : []),
@@ -983,7 +1009,11 @@ export class ChatView {
     this.search.addEventListener('input', () => { this.query = this.search.value.trim().toLowerCase(); this.renderSide(); });
     // The box closes with Escape, the Search row again, or a click elsewhere while it's empty.
     this.closeSearch = () => { this.searchClosedAt = Date.now(); this.search.value = ''; this.query = ''; this.side.classList.remove('searching'); this.renderSide(); };
-    this.search.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); this.closeSearch(); this.search.blur(); } });
+    this.search.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { e.stopPropagation(); this.closeSearch(); this.search.blur(); }
+      // A session ID typed or pasted (her ask, 2026-12-11): Enter opens that conversation.
+      if (e.key === 'Enter' && SESSION_ID.test(this.query)) { e.preventDefault(); this.openById(this.query); }
+    });
     this.search.addEventListener('blur', () => setTimeout(() => { if (!this.search.value.trim() && document.activeElement !== this.search) this.closeSearch(); }, 120));
     this.sideLabel = h('div.chat-side-label.chat-folders-label', null, h('span', { text: 'Folders' }),
       iconButton('folder-plus', 'Add a folder', () => this.addSideFolder(), { cls: 'chat-folder-add', size: 14 }));
@@ -1057,7 +1087,14 @@ export class ChatView {
       }
     }
     const kept = rows.filter((r) => !this.archived.has(r.id));
-    const shown = q ? kept.filter((r) => r.title.toLowerCase().includes(q)) : kept;
+    // A search matches titles, and IDs too: a whole session ID, or its first 8 characters or more.
+    const byId = /^[0-9a-f-]{8,36}$/.test(q || '');
+    const shown = q ? kept.filter((r) => r.title.toLowerCase().includes(q) || (byId && !r.sample && String(r.id).toLowerCase().startsWith(q))) : kept;
+    // A whole ID listed in no folder here: looked for in Claude Code's transcripts (findById), in its
+    // own folder and profile, and shown on its own above the folders.
+    const whole = SESSION_ID.test(q || '') && !shown.some((r) => String(r.id).toLowerCase() === q);
+    if (whole && this.idFound?.q !== q) this.findById(q);
+    const found = whole && this.idFound?.q === q ? this.idFound : null;
     // The one shown, while Chat is in view, is read (unless she just marked it unread).
     const cur = this.current && !this.current.sample ? this.current.id : null;
     const curRow = cur && rows.find((r) => r.id === cur);
@@ -1109,8 +1146,14 @@ export class ChatView {
       if (g.open && !g.rows.length && !q) els.push(h('div.chat-list-empty', { text: g.k === key(here) || this.folderLists?.has(g.k) ? 'No conversations in this folder yet.' : 'Loading…' }));
       return els;
     });
-    const restZone = h('div.chat-rest', { 'data-zone': 'unpin' }, this.sideLabel, ...groupEls, drop('pin-off', 'Let go to unpin'));
-    if (q && !shown.length) restZone.append(h('div.chat-list-empty', { text: 'No conversation matches.' }));
+    const foundEls = !found ? [] : !found.hit
+      ? (found.looking ? [] : [h('div.chat-list-empty', { text: 'No conversation has this ID.' })])
+      : [h('div.chat-side-label', { text: 'By session ID' }),
+        h('div.chat-row.chat-row-found', { role: 'listitem', tabindex: '0', title: found.hit.folder,
+          onclick: () => this.openById(q), onkeydown: (e) => { if (e.key === 'Enter') this.openById(q); } },
+        h('span.chat-row-title', { text: found.title }))];
+    const restZone = h('div.chat-rest', { 'data-zone': 'unpin' }, ...foundEls, this.sideLabel, ...groupEls, drop('pin-off', 'Let go to unpin'));
+    if (q && !shown.length && !found?.hit && !(found && !found.looking)) restZone.append(h('div.chat-list-empty', { text: 'No conversation matches.' }));
     for (const zone of [pinZone, restZone]) this.dropZone(zone);
     this.sideList.replaceChildren(...(q ? [] : [pinZone]), restZone);
   }
@@ -1523,8 +1566,50 @@ export class ChatView {
     } else if (o.fresh) { this.choice.mode = ''; this.choice.config = null; return this.newConversation(); }
   }
 
+  // The task list's run or Check (work/electron/tasks.cjs): a new conversation in this window's folder,
+  // started with the item's first message, in the permission mode she gave it (ask: Manual, as any
+  // conversation asks). It runs whether or not it's on screen; tasks.cjs shows it for Check. Its id.
+  startTask({ message, permission } = {}) {
+    if (typeof message !== 'string' || !message.trim()) throw new Error('No first message.');
+    if (!this.defaults.connected) throw new Error('Work Chat has no Claude Code here.');
+    const mode = { ask: 'manual', acceptEdits: 'acceptEdits', auto: 'auto', bypass: BYPASS }[permission] || 'manual';
+    const S = this.session(crypto.randomUUID());
+    S.mode = this.settings.mode;
+    S.config = null;
+    S.pending = { permission: mode };
+    S.loaded = true;
+    const text = message.trim();
+    this.post(S, { text, images: [], dirs: [], at: Date.now(), draft: { value: text, attach: [] } }).catch(() => {});
+    this.renderSide();
+    return S.id;
+  }
+
   // A conversation in the list: shown; one of another folder, not running here, in that folder's window.
   // Its own Claude Code runs in its folder either way.
+  // A conversation by its session ID (the sidebar's search): listed here, it opens as its row does;
+  // else where Claude Code keeps it (cw.chat.find), in its folder's window and its own profile.
+  async findById(q) {
+    this.idFound = { q, looking: true };
+    let hit = null;
+    try { hit = await window.cw.chat.find(q); } catch { hit = null; }
+    if (this.idFound?.q !== q) return; // she typed on
+    const folderName = (f) => String(f).replace(/[\\/]+$/, '').split(/[\\/]/).pop() || f;
+    this.idFound = { q, hit, title: hit ? `${hit.entry ? listTitle(hit.entry) : q.slice(0, 8)} · ${folderName(hit.folder)}` : '' };
+    this.renderSide();
+  }
+  async openById(q) {
+    const id = String(q).toLowerCase();
+    const row = (this.shownRows || []).find((r) => String(r.id).toLowerCase() === id);
+    if (row) return row.aside ? this.reopenAside(row.aside) : this.openRow(row);
+    if (this.idFound?.q !== id || this.idFound.looking) await this.findById(id);
+    const hit = this.idFound?.q === id ? this.idFound.hit : null;
+    if (!hit) return;
+    if (this.openInWindow(hit.folder, { session: hit.id, account: hit.account })) return;
+    const S = this.session(hit.id);
+    if (!S.loaded && !S.term) S.account = hit.account;
+    this.openSession(S.id);
+  }
+
   openRow(r) {
     if (r.folder && !this.isLive(this.sessions.get(r.id))
       && this.openInWindow(r.folder, { session: r.id, account: this.settings.account || '' })) return;
@@ -1674,6 +1759,13 @@ export class ChatView {
     if (!c || rtt <= c.rtt || t1 - c.at > 60e3) this.clock = { skew: now - (t0 + t1) / 2, rtt, at: t1 };
   }
   get skew() { return (this.phone || this.away) && this.clock ? this.clock.skew : 0; }
+
+  // The conversation shown. Another one shown closes a reply box left open on a quote of the last one.
+  get current() { return this.shownS; }
+  set current(S) {
+    if (S !== this.shownS && this.selFor !== undefined && this.selFor !== S && this.replyOpen) this.hideSelBar(true);
+    this.shownS = S;
+  }
   // A transcript time (the PC's clock) on this one's.
   localTime(ts) { return Date.parse(ts || '') - this.skew; }
 
@@ -3761,6 +3853,7 @@ export class ChatView {
     this.asideFor = S;
     const list = S?.asides || [];
     const F = this.shownAside();
+    if (this.replyOpen && this.selIn && this.selIn !== F) this.hideSelBar(true); // its side chat closed or another shown
     this.aside.el.hidden = !F;
     this.setAsideShown(!!F);
     this.asidePill.hidden = !(list.length && S.asideMin);
@@ -5316,7 +5409,7 @@ export class ChatView {
       const remove = iconButton('x', 'Remove', () => { ta.attach = ta.attach.filter((x) => x !== a); if (a.src?.startsWith('blob:')) URL.revokeObjectURL(a.src); this.renderChips(ta); ta.focus(); }, { cls: 'chat-chip-x', size: 13 });
       // A quote: its start in quotes, "With reply" when her reply goes with it (the whole of both on hover).
       if (a.kind === 'quote') return h('span.chat-chip.quote', { title: a.reply ? `${a.text}\n\n${a.reply}` : a.text }, icon('reply', 15, 1.8),
-        h('span.chat-chip-text', { text: `“${shorten(a.text, 120)}”` }), a.reply ? h('button.chat-chip-badge', { type: 'button', text: 'With reply', title: 'Show the quote and your reply', onclick: (e) => { e.stopPropagation(); this.showQuote(a); } }) : null, remove);
+        h('span.chat-chip-text', { text: `“${shorten(a.text, 120)}”` }), a.reply ? h('button.chat-chip-badge', { type: 'button', text: 'With reply', title: 'Show the quote and your reply, to change it', onclick: (e) => { e.stopPropagation(); this.showQuote(a, ta); } }) : null, remove);
       if (a.kind === 'image') return h('span.chat-chip.image', { title: a.path || a.name }, a.src ? h('img', { src: a.src, alt: '' }) : icon('image', 14, 1.8), h('span.chat-chip-text', { text: a.name }), remove);
       return h('span.chat-chip', { title: a.path }, icon(a.kind === 'folder' ? 'folder' : 'file', 14, 1.8), h('span.chat-chip-text', { text: a.name }), remove);
     };
@@ -6289,7 +6382,7 @@ export class ChatView {
   // ---------- selecting text: Quote, Ask aside, Copy ----------
   // In a side chat, Quote goes to its own box, and there's no Ask aside.
   onSelection() {
-    if (this.selBar.contains(document.activeElement)) return; // typing her reply: the quote stays as it was
+    if (this.replyOpen) return; // writing her reply: the quote stays as it was, whatever she selects meanwhile
     clearTimeout(this.selTimer);
     this.selTimer = setTimeout(() => {
       const sel = document.getSelection();
@@ -6312,21 +6405,46 @@ export class ChatView {
 
   // Over the selection (under it when there's no room above), inside Chat. keepSide: as the reply
   // grows, it stays on the side it opened on (above: its bottom stays put and it grows upward).
+  // The reply box follows its quote as the conversation scrolls or narrows, and stays in sight at the
+  // top or bottom edge when the quote has gone past it; a quote redrawn away (its range empty) leaves it where it is.
   placeSelBar(keepSide = false) {
     const r = this.selRange.getBoundingClientRect(), box = this.el.getBoundingClientRect();
+    if (!r.width && !r.height && !r.top && !r.left) return;
     const w = this.selBar.offsetWidth, hgt = this.selBar.offsetHeight;
     let y = r.top - box.top - hgt - 8;
     const below = keepSide ? this.selBelow : y < 4;
     this.selBelow = below;
-    if (below) y = Math.min(r.bottom - box.top + 8, box.height - hgt - 4);
-    else y = Math.max(4, y);
+    if (below) y = r.bottom - box.top + 8;
+    y = Math.max(4, Math.min(y, box.height - hgt - 4));
     this.selBar.style.left = `${Math.max(8, Math.min(box.width - w - 8, r.left + r.width / 2 - box.left - w / 2))}px`;
     this.selBar.style.top = `${y}px`;
+  }
+
+  get replyOpen() { return !!this.selBar && !this.selBar.hidden && !this.selReply.hidden; }
+
+  // A click on empty space in Chat closes the reply box: in the conversation, a side chat or the sidebar, on
+  // nothing (no text, link, button, picture or row), not the end of a drag that selected text.
+  emptyClick(e) {
+    if (!this.replyOpen || e.button !== 0) return;
+    const t = e.target;
+    if (!(t instanceof Element) || this.selBar.contains(t) || this.foot.contains(t) || (this.pop && this.pop.contains(t))) return;
+    if (![this.scroller, this.aside.scroller, this.side, this.main].some((z) => z?.contains(t))) return;
+    if (t.closest('a, button, input, textarea, select, summary, label, img, video, canvas, svg, [role=button], [role=tab], [role=listitem], [tabindex], [contenteditable]')) return;
+    if (!document.getSelection()?.isCollapsed) return;
+    const at = document.caretRangeFromPoint?.(e.clientX, e.clientY), n = at?.startContainer;
+    if (n?.nodeType === 3 && n.textContent.trim()) {
+      const r = document.createRange();
+      r.selectNodeContents(n);
+      if ([...r.getClientRects()].some((b) => e.clientX >= b.left - 1 && e.clientX <= b.right + 1 && e.clientY >= b.top - 1 && e.clientY <= b.bottom + 1)) return;
+    }
+    this.hideSelBar(true);
   }
 
   // Quote: the bar becomes the reply box, the quote's start above "Reply to Claude", the focus in it.
   openReplyBox() {
     if (!this.selText || !this.selRange) return;
+    clearTimeout(this.selTimer); // a bar still to come for an earlier selection
+    this.selFor = this.current;
     this.selQuote.textContent = this.selText;
     this.selInput.value = '';
     this.selInput.grow();
@@ -6339,16 +6457,19 @@ export class ChatView {
     this.selInput.focus({ preventScroll: true });
   }
 
-  // Scrolling leaves the reply box behind, unless she's typing in it (a reply coming in scrolls too).
+  // Scrolling leaves the bar over a selection behind; the reply box goes along with its quote.
   hideSelBarOnScroll() {
-    if (!this.selBar.contains(document.activeElement)) this.hideSelBar();
+    if (this.replyOpen) this.placeSelBar(true);
+    else this.hideSelBar();
   }
 
   // clear: the selection goes too (Esc, or after Enter).
   hideSelBar(clear = false) {
     if (this.selBar.hidden && !clear) return;
     this.selBar.hidden = true;
+    this.selReply.hidden = true;
     this.selText = '';
+    this.selFor = undefined;
     CSS.highlights?.delete('chat-quote');
     if (clear) document.getSelection()?.removeAllRanges();
   }
@@ -6481,17 +6602,39 @@ export class ChatView {
     Promise.resolve(this.app.files.openFile(path)).catch(() => this.app.toast('Could not open ' + href));
   }
 
-  // A quote chip's "With reply": the quote and what she replied, whole, as the app's Reply window.
-  showQuote(a) {
-    const close = () => { leave(view); document.removeEventListener('keydown', key, true); };
-    const key = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+  // A quote chip's "With reply": the quote and what she replied, whole, as the app's Reply window, with her
+  // reply hers to change there (her ask, 2026-12-11). Closing it keeps what she wrote, whichever way: X, Esc,
+  // a click outside, or Enter (Shift+Enter is a new line). Emptied, the chip is a plain quote.
+  showQuote(a, ta) {
+    const reply = h('textarea.chat-quote-view-reply', { rows: 1, placeholder: 'Your reply', 'aria-label': 'Your reply', spellcheck: 'true' });
+    reply.value = a.reply || '';
+    const grow = () => { reply.style.height = 'auto'; reply.style.height = `${reply.scrollHeight}px`; };
+    reply.addEventListener('input', grow);
+    let done = false;
+    const close = () => {
+      if (done) return;
+      done = true;
+      leave(view);
+      document.removeEventListener('keydown', key, true);
+      const text = reply.value.trim();
+      if (text) a.reply = text; else delete a.reply;
+      if (ta) { this.renderChips(ta); ta.focus(); }
+    };
+    const key = (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
+      else if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.target === reply) { e.preventDefault(); e.stopPropagation(); close(); }
+    };
     const card = h('div.chat-quote-view', { role: 'dialog', 'aria-label': 'Reply' },
       h('div.chat-quote-view-head', null, h('span', { text: 'Reply' }), iconButton('x', 'Close', close, { cls: 'chat-reply-btn', size: 16 })),
-      h('div.chat-quote-view-body', null, h('div.chat-quote-view-quote', { text: a.text }), h('div.chat-quote-view-reply', { text: a.reply || '' })));
+      h('div.chat-quote-view-body', null, h('div.chat-quote-view-quote', { text: a.text }), reply));
     const view = h('div.prompt-overlay', null, card);
-    view.addEventListener('click', (e) => { if (e.target === view) close(); });
+    // On mousedown: a drag selecting her text that ends outside the window doesn't close it.
+    view.addEventListener('mousedown', (e) => { if (e.target === view) close(); });
     document.addEventListener('keydown', key, true);
     document.body.append(view);
+    grow();
+    reply.focus({ preventScroll: true });
+    reply.setSelectionRange(reply.value.length, reply.value.length);
   }
 
   viewImage(src) {

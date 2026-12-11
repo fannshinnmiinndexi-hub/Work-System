@@ -86,6 +86,11 @@ async function run() {
       res.setHeader('Content-Type', 'text/html');
       return res.end('<title>Result</title><p>You searched ' + url.searchParams.get('q') + '</p><p>Trusted Enter: ' + url.searchParams.get('enter') + '</p>');
     }
+    // Who the browser is signed in as: the cookie it sent.
+    if (url.pathname === '/who') {
+      res.setHeader('Content-Type', 'text/html');
+      return res.end('<title>Who</title><p>Cookie: ' + (req.headers.cookie || 'none') + '</p>');
+    }
     if (!PAGES[url.pathname]) { res.writeHead(404); return res.end('no'); }
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.end(PAGES[url.pathname]);
@@ -332,6 +337,42 @@ async function run() {
     await ok('press', 'F12');
     assert.equal(electron.windows().length, beforeKey, 'Browser input does not open Work developer tools.');
     await silent(false);
+
+    // MiniBrowser's profiles: a page opened with one has its sign-ins (a cookie here) and Work's own
+    // tabs don't. Nothing shows: not the panel, not Work, not a MiniBrowser window.
+    await electron.evaluate(({ session }, url) => session.fromPartition('persist:pages').cookies.set({ url, name: 'who', value: 'default-profile' }), base);
+    const miniWindows = () => electron.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()
+      .filter(w => w.webContents.getURL() === 'mini://app/index.html').map(w => w.isVisible()));
+    const whoPages = () => electron.evaluate(({ webContents }) => webContents.getAllWebContents().filter(c => c.getURL().endsWith('/who')).length);
+    const profileList = await mcp('browser_profiles');
+    assert.deepEqual(profileList.profiles.map(p => [p.name, p.active]), [['Default', true]], JSON.stringify(profileList));
+    r = await mcp('browser_profiles', { action: 'open', url: base + '/who' });
+    assert.equal(r.title, 'Who', JSON.stringify(r));
+    assert.equal(r.profile.name, 'Default');
+    assert.match((await mcp('browser_inspect')).text, /Cookie: who=default-profile/);
+    assert.equal((await ok('tabs')).tabs.find(t => t.active).fromMiniBrowser, true);
+    assert.deepEqual(await miniWindows(), [false], 'One hidden MiniBrowser window holds the profile\'s tab.');
+    await silent(false);
+    await ok('tabs', 'new', base + '/who');
+    assert.match((await mcp('browser_inspect')).text, /Cookie: none/, 'Work\'s own tab has no sign-ins.');
+    // By name, from the terminal connector: the same hidden window.
+    r = await ok('profiles', 'open', base + '/who', 'default');
+    assert.equal(r.title, 'Who', JSON.stringify(r));
+    assert.deepEqual(await miniWindows(), [false]);
+    assert.match((await mcp('browser_profiles', { action: 'open', url: base + '/who', profile: 'Nobody' })).error, /No MiniBrowser profiles are named "Nobody"/);
+    assert.match((await mcp('browser_profiles', { action: 'open', url: 'file:///C:/Windows/win.ini' })).error, /HTTP/);
+    // Given back to the hidden window, a tab opened for Work closes; closed in Work, it closes there too.
+    assert.equal(await whoPages(), 3);
+    const givenBack = await work.evaluate(() => [...window.__app.browser.nativeTabs.keys()][0]);
+    await work.evaluate(id => window.cw.miniBrowser.native('return', { id }), givenBack);
+    await until(async () => await whoPages() === 2, 'A tab opened for Work stayed in the hidden MiniBrowser window.');
+    await ok('tabs', 'close', String((await ok('tabs')).tabs.findIndex(t => t.fromMiniBrowser)));
+    await until(async () => await whoPages() === 1, 'Closing the tab in Work did not close it in MiniBrowser.');
+    await ok('tabs', 'close', String((await ok('tabs')).tabs.findIndex(t => t.url.endsWith('/who'))));
+    assert.equal(await whoPages(), 0);
+    assert.deepEqual(await miniWindows(), [false]);
+    await silent(false);
+    console.log('PASS: browser_profiles opens pages with a MiniBrowser profile\'s sign-ins in Work and shows nothing; Work\'s own tabs have none.');
 
     // A Work terminal: Work's codex first on PATH.
     await electron.evaluate(({ BrowserWindow }, id) => BrowserWindow.fromId(id).showInactive(), windowId);

@@ -13,6 +13,7 @@ from . import config
 from .blocks import BLOCK_ID_RE, Block, BlockError, parse_block, parse_source
 from .records import QUOTABLE, Records, typed_text
 from .store import SealedError, State, Store, StoreError, in_force
+from .tasklog import is_cite as is_task_cite
 from .textutil import QuoteError, extract_quotes, is_date, strip_quotes
 
 KINDS = ("event", "fact", "person", "plan", "question", "idea")
@@ -489,6 +490,8 @@ def _audit_entry(store: Store, st: State, e: dict, wrapup_blocks: dict, r: Repor
         diff = diff_fields(old, new)
         if "id" in diff:
             r.errors.append(f"log {seq}: {e['id']} changed its ID")
+        if change in ("correct", "public") and is_task_cite(e.get("cite")):
+            r.errors.append(f"log {seq}: the task list is cited only to close a plan as done or dropped")
         if change == "correct":
             r.errors += [f"log {seq}: {x}" for x in correction_errors(old, new)]
             if actor == "memory-session":
@@ -530,6 +533,9 @@ def _audit_entry(store: Store, st: State, e: dict, wrapup_blocks: dict, r: Repor
         else:
             if actor != "memory-session":
                 r.errors.append(f"log {seq}: {change} changes are made by the memory session")
+            if is_task_cite(e.get("cite")) and (change != "status" or new.kind != "plan"
+                                               or new.status not in ("done", "dropped")):
+                r.errors.append(f"log {seq}: the task list is cited only to close a plan as done or dropped")
             if inst.level not in config.JUDGED_LEVELS:
                 r.errors.append(f"log {seq}: status and links change only on levels 1 to 3")
     elif op in ("seal", "unseal"):

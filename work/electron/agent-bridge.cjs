@@ -18,7 +18,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // `fixture`: the disposable data folder of a test run, else undefined. `computer`: computer.cjs,
 // which answers the work-computer tools (`work-mcp.exe --computer`) on the same pipe.
-function startAgentBridge({ workData, fixture, scripts, windows, terminals, servers, computer, blocked = () => false }) {
+// `profiles`: MiniBrowser's profiles for browser_profiles (main.cjs openProfileTab), { list, open }.
+function startAgentBridge({ workData, fixture, scripts, windows, terminals, servers, computer, profiles, blocked = () => false }) {
   const file = path.join(workData, 'bridge.json');
 
   // Work's own page, for its browser panel: open it, list and switch tabs (browser.js, agent*).
@@ -170,6 +171,22 @@ function startAgentBridge({ workData, fixture, scripts, windows, terminals, serv
       return record.win.webContents.executeJavaScript(`window.__app.agentTerminal(${JSON.stringify(opts)})`);
     }
     if (command.action === 'tabs') return tabs(record, command);
+    // MiniBrowser's profiles, and a page opened with one's sign-ins as a new tab of this panel.
+    if (command.action === 'profiles') {
+      if (!profiles) throw new Error('MiniBrowser profiles are not available in this Work.');
+      const op = command.op || 'list';
+      if (op === 'list') return { profiles: await profiles.list() };
+      if (op !== 'open') throw new Error('action is list or open.');
+      if (typeof command.url !== 'string' || !command.url.trim()) throw new Error('open needs a url.');
+      const url = pageAgent.httpUrl(command.url);
+      const profile = typeof command.profile === 'string' ? command.profile : undefined;
+      const opened = await profiles.open(record, profile, url);
+      const target = await activeTarget(record);
+      if (!target || target.id !== opened.id) throw new Error('The tab did not open in Work.');
+      pageLog.watch(target);
+      await pageAgent.settled(target, async () => {});
+      return { profile: opened.profile, tabs: await panel(record, 'return b.agentTabs();'), ...(await pageAgent.pageState(target)) };
+    }
     if (command.expect != null) pageAgent.validateWait(command.expect);
     const page = await pageFor(record, command.action === 'navigate' && !['back', 'forward'].includes(command.url));
     const target = page.content;
