@@ -103,6 +103,21 @@ export class BrowserPanel {
     return t.id ?? null;
   }
   agentSelect(index) { const t = this.tabs[index]; if (!t) return null; this.activate(t); return this.agentTabs(); }
+  // Sign-in handoff (browser_profiles handoff): a bar over the page says what the agent needs; the
+  // user signs in, then Continue gives the tab back to the agent (Cancel says they won't).
+  agentHandoff(text) {
+    this.agentHandoffEnd();
+    return new Promise((resolve) => {
+      const end = (answer) => { bar.remove(); this.handoff = null; resolve(answer); };
+      const bar = h('div.handoff-bar', { role: 'status' },
+        h('span.handoff-text', { text: `Claude is waiting: ${text}` }),
+        h('button.btn.primary', { type: 'button', onclick: () => end('continue') }, 'Continue'),
+        h('button.btn', { type: 'button', onclick: () => end('cancel') }, 'Cancel'));
+      this.handoff = { bar, end };
+      this.stack.before(bar);
+    });
+  }
+  agentHandoffEnd() { this.handoff?.end('timeout'); }
   async agentClose(index) {
     const t = this.tabs[index];
     if (!t) return null;

@@ -56,6 +56,9 @@ def start_lines(root, mem: str, now: datetime | None = None) -> str:
     text = (f"The task list (the user's and agents'; not memory): {mem} task list · show <id> · add · change · tick · "
             f"close (--help for each). Add --session <this session's memory ID>. When the user may not want the "
             f"change, add --suggest: it waits for the user to accept it.")
+    if st.get("settings", {}).get("agents") == "all":
+        text += (" The user lets agents do all she can in the list (Work's Settings): give a run its permissions, "
+                 "change a run she gave them, accept, decline (accept <sid>, decline <sid>) and skip a missed run.")
     if not shown:
         return text
     rows = [f"- {line(i, now)}" for i in shown[:MOST]]

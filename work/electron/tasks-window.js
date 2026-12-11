@@ -127,7 +127,10 @@ function row(i) {
 function describeChange(s) {
   const c = s.change, it = board.items.find((i) => i.id === c.id);
   const name = it ? `“${it.what}”` : '';
-  if (c.op === 'add') return `add “${c.item.what}”${c.item.check_by ? `, check by ${c.item.check_by.replace('T', ' ')}` : ''}${c.item.when ? `, ${c.item.when.replace('T', ' ')}` : ''}`;
+  // A run's first message and permissions are said too: accepting gives them.
+  const perm = c.item?.permissions && c.item.permissions !== 'ask' ? (PERMS.find(([k]) => k === c.item.permissions) || [, c.item.permissions])[1] : '';
+  if (c.op === 'add') return `add “${c.item.what}”${c.item.check_by ? `, check by ${c.item.check_by.replace('T', ' ')}` : ''}${c.item.when ? `, ${c.item.when.replace('T', ' ')}` : ''}`
+    + `${c.item.message ? `, starting with “${c.item.message}”` : ''}${perm ? `, with permissions: ${perm}` : ''}`;
   if (c.op === 'close') return `close ${name} as ${c.state}`;
   if (c.op === 'reopen') return `reopen ${name}`;
   if (c.op === 'tick') return `tick ${name} for ${c.day}`;
@@ -322,6 +325,7 @@ function stopHearing() { if (playing) { playing.pause(); playing = null; } hearL
 // ---------- the window ----------
 $('#add').addEventListener('click', () => openEditor(null));
 $('#hide').addEventListener('click', () => window.tasks.window('hide'));
+$('#collapse').addEventListener('click', () => window.tasks.window('collapse'));
 $('#ontop').addEventListener('click', async () => { const s = await window.tasks.window('on-top'); $('#ontop').setAttribute('aria-pressed', String(!!s.onTop)); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#editor').hidden) closeEditor(); });
 window.tasks.onBoard((b) => { board = b; if ($('#editor').hidden) render(); }); // while editing, the list redraws on close

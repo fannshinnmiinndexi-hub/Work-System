@@ -22,7 +22,10 @@ from pathlib import Path
 from . import checks
 from .checks import Refused
 
-OPS = ("add", "change", "tick", "untick", "close", "reopen", "start", "stop", "suggest", "accept", "decline", "ran", "skip")
+OPS = ("add", "change", "tick", "untick", "close", "reopen", "start", "stop", "suggest", "accept", "decline", "ran", "skip",
+       "settings")
+# The user's switch (Work's Settings): agents limited (the rules below), or able to do all she can.
+AGENTS_MODES = ("limited", "all")
 # What an agent may suggest: a change of the list, as it would make it.
 SUGGESTABLE = ("add", "change", "close", "reopen", "tick")
 # A run the user gave permissions ahead: an agent doesn't change what it runs or where (it suggests).
@@ -79,7 +82,18 @@ def _locked(path: Path):
 
 
 def empty() -> dict:
-    return {"items": {}, "suggestions": {}, "n": 0}
+    return {"items": {}, "suggestions": {}, "n": 0, "settings": {"agents": "limited"}}
+
+
+def agents_all(st: dict) -> bool:
+    """Her switch is on: an agent may do all she can in the list (give a run permissions, change a
+    run she gave them, accept or decline suggestions, skip a missed run)."""
+    return st.get("settings", {}).get("agents") == "all"
+
+
+def _limited(st: dict, by: str, strict: bool) -> bool:
+    """An agent's limits apply: checking a new change by an agent, and her switch is off."""
+    return strict and checks.is_agent(by) and not agents_all(st)
 
 
 def _item(id_: str, fields: dict, entry: dict) -> dict:
@@ -128,15 +142,17 @@ def _day(d) -> str:
     return d
 
 
-def step(st: dict, e: dict, strict: bool = True) -> None:
-    """Apply one log entry to the list. strict: check it as a new change (raise Refused)."""
+def step(st: dict, e: dict, strict: bool = True, vouch: str | None = None) -> None:
+    """Apply one log entry to the list. strict: check it as a new change (raise Refused). vouch: who
+    lets a suggested change through (the one accepting it); an agent's limits are checked as theirs."""
     op, by = e.get("op"), e.get("by")
+    gate = vouch or by
     if op not in OPS:
         raise Refused(f"No change {op!r}.")
     if op == "add":
         fields = checks.clean(e.get("item") or {})
-        if strict:
-            checks.allowed(by, fields)
+        if _limited(st, gate, strict):
+            checks.allowed(gate, fields)
         if not fields.get("what"):
             raise Refused("What it is can't be empty.")
         item = _item(e["id"], fields, e)
@@ -152,9 +168,9 @@ def step(st: dict, e: dict, strict: bool = True) -> None:
         fields = checks.clean(e.get("set") or {})
         if not fields:
             raise Refused("Nothing to change.")
-        if strict:
-            checks.allowed(by, fields)
-            if checks.is_agent(by) and item.get("permissions", "ask") != "ask" and any(k in fields for k in RUN_FIELDS):
+        if _limited(st, gate, strict):
+            checks.allowed(gate, fields)
+            if item.get("permissions", "ask") != "ask" and any(k in fields for k in RUN_FIELDS):
                 raise Refused("The user gave this run its permissions: suggest a change to what it runs, where or when (--suggest).")
         trial = json.loads(json.dumps(item))
         _set(trial, fields, by)
@@ -200,16 +216,19 @@ def step(st: dict, e: dict, strict: bool = True) -> None:
             raise Refused(f"A suggestion is one of: {', '.join(SUGGESTABLE)}.")
         # Checked as if made now, on a copy: it must still apply when she accepts it.
         trial = json.loads(json.dumps(st))
-        step(trial, {**change, "at": e["at"], "by": by, "session": e.get("session")}, strict)
+        step(trial, {**change, "at": e["at"], "by": by, "session": e.get("session")}, strict, vouch="user")
         st["suggestions"][e["sid"]] = {"sid": e["sid"], "change": change, "why": e.get("why") or "", "state": "open",
                                        "at": e["at"], "by": by, **({"session": e["session"]} if e.get("session") else {})}
     elif op in ("accept", "decline"):
+        if _limited(st, by, strict):
+            raise Refused("Only the user accepts or declines a suggestion (unless she lets agents do all she can, in Work's Settings).")
         s = st["suggestions"].get(e.get("sid"))
         if not s or s["state"] != "open":
             raise Refused(f"No open suggestion {e.get('sid')}.")
         if op == "accept":
-            # Made as the agent suggested it: a time it gave stays its guess.
-            step(st, {**s["change"], "at": e["at"], "by": s["by"], "session": s.get("session")}, strict)
+            # Made as the agent suggested it: a time it gave stays its guess. Checked as the user's
+            # change: her accepting is what lets it through.
+            step(st, {**s["change"], "at": e["at"], "by": s["by"], "session": s.get("session")}, strict, vouch=by)
         s["state"] = "accepted" if op == "accept" else "declined"
         s["decided"] = {"at": e["at"], "by": by}
     elif op in ("ran", "skip"):
@@ -219,6 +238,8 @@ def step(st: dict, e: dict, strict: bool = True) -> None:
             raise Refused("A run's time: 2026-12-12T09:00.")
         if item["owner"] == "user":
             raise Refused("A run is for an item an agent owes.")
+        if op == "skip" and _limited(st, by, strict):
+            raise Refused("Only the user skips a missed run (unless she lets agents do all she can, in Work's Settings).")
         if op == "ran":
             run = item["ran"].setdefault(due, {"at": e["at"], "by": by})
             if e.get("conversation"):
@@ -228,6 +249,13 @@ def step(st: dict, e: dict, strict: bool = True) -> None:
                     del item["ran"][k]
         elif due not in item["skipped"]:
             item["skipped"] = sorted(item["skipped"] + [due])[-60:]
+    elif op == "settings":
+        if strict and by != "user":
+            raise Refused("The list's settings are the user's, in Work's Settings.")
+        agents = e.get("agents")
+        if agents not in AGENTS_MODES:
+            raise Refused(f"agents: one of {', '.join(AGENTS_MODES)}.")
+        st.setdefault("settings", {})["agents"] = agents
     st["n"] = max(st["n"], int(e.get("n") or 0))
 
 

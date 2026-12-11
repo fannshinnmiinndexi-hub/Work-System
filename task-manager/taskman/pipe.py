@@ -54,6 +54,9 @@ def calls(tasks: Tasks):
         "accept": change("accept", ("sid",)),
         "decline": change("decline", ("sid",)),
         "skip": change("skip", ("id", "due")),
+        # Her switch in Work's Settings: "limited" or "all" (agents may do all she can).
+        "settings": lambda a: ({"settings": tasks.state()["settings"]} if "agents" not in a
+                               else (tasks.do("settings", "user", None, agents=a.get("agents")), {"settings": tasks.state()["settings"]})[1]),
         "ran": ran,
     }
 

@@ -685,6 +685,32 @@ export class ChatView {
         signIn.disabled = false;
       };
     }
+    // Agents in the task list (her ask, 2026-12-11): limited, or able to do all she can there. This PC's
+    // only, and only where there is a list (a .dreaming with tasks/).
+    let taskAgents = null, taskAgentsRow = null;
+    if (!this.phone && !this.away && (this.app.remote?.mode || 'local') === 'local' && window.cw.app.taskAgents) {
+      taskAgents = h('input.chat-set-switch', { type: 'checkbox', role: 'switch', disabled: true });
+      taskAgentsRow = field('Agents in the task list', taskAgents, 'Off: agents add and change items, and suggest the rest. On: they can do all you can there, permissions included.');
+      taskAgentsRow.hidden = true; // shown once Work says there is a list here
+      window.cw.app.taskAgents().then((on) => {
+        if (on === null || on === undefined) return;
+        taskAgents.checked = on === true; taskAgents.disabled = false; taskAgentsRow.hidden = false;
+      }).catch(() => {});
+      taskAgents.onchange = async () => {
+        const want = taskAgents.checked;
+        if (want) {
+          const ok = await this.app.choose({ title: 'Let agents do all you can in the task list?',
+            text: 'Agents can then give a run its permissions (Bypass permissions too), change what a run you set up runs, where and when, '
+              + 'accept or decline suggestions, and skip a missed run, without asking you. Every change still says which agent made it. '
+              + 'Turning this off limits them again; what they did stays.',
+            buttons: ['Let agents do all I can', 'Cancel'] });
+          if (ok !== 0) { taskAgents.checked = false; return; }
+        }
+        taskAgents.disabled = true;
+        try { taskAgents.checked = (await window.cw.app.setTaskAgents(want)) === true; } catch (e) { this.report(e); taskAgents.checked = !want; }
+        taskAgents.disabled = false;
+      };
+    }
     const awake = toggle('awake');
     // claudee shows when ~/.claudee is there (or it's the one in use).
     // Named as their commands are.
@@ -769,7 +795,8 @@ export class ChatView {
         colorRow,
         field('Notifications', notify, 'For conversations and Work’s terminals, while you’re not looking at them.'),
         field('Sound', sound, 'Play a sound with notifications.'),
-        ...(signIn ? [field('Start at sign-in', signIn, 'Work starts in the tray when you sign in to Windows, with no window open.')] : [])]],
+        ...(signIn ? [field('Start at sign-in', signIn, 'Work starts in the tray when you sign in to Windows, with no window open.')] : []),
+        ...(taskAgentsRow ? [taskAgentsRow] : [])]],
       // With one choice (no DeepSeek, no claudee) there's nothing to pick: the field doesn't show.
       ['Claude Code', [...(provider.querySelectorAll('option').length > 1 ? [field('Model provider', provider, 'For new conversations; their models are in the picker under the box. DeepSeek uses your DEEPSEEK_API_KEY (claude-deepseek-env.cmd) and the claude profile.')] : []),
         ...(account.querySelectorAll('option').length > 1 ? [field('Profile', account, 'For new conversations, the list and plan usage. Each conversation keeps its own.')] : []),

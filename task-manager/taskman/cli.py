@@ -1,6 +1,8 @@
 """`mem task`: the agents' command for the list (DESIGN.md "Agents"). It acts as the agent that runs
 it (Claude Code, Codex or Grok, told by its environment); the user changes the list in Work's window.
---suggest: the change waits for her to accept it."""
+--suggest: the change waits for her to accept it. When she lets agents do all she can (Work's
+Settings, the list's `settings`), an agent may also give a run its permissions, change a run she
+gave them, accept or decline suggestions and skip a missed run."""
 
 from __future__ import annotations
 
@@ -56,7 +58,7 @@ def _fields(a, adding: bool) -> dict:
         f["check_by"] = _moment(a.check_by)
     if getattr(a, "no_check_by", False):
         f["check_by"] = None
-    for k in ("folder", "block", "group", "message", "note"):
+    for k in ("folder", "block", "group", "message", "note", "permissions"):
         v = getattr(a, k, None)
         if v is not None:
             f[k] = str(Path(v).resolve()) if k == "folder" else v
@@ -91,6 +93,8 @@ def run(argv, root) -> int:
         sp.add_argument("--block", help="the memory block it came from")
         sp.add_argument("--group", help="a habit's group, such as Morning")
         sp.add_argument("--message", help="for an agent's item with a time: the first message its run starts with")
+        sp.add_argument("--permissions", choices=checks.PERMISSIONS,
+                        help="a run's permissions; anything but ask only when the user lets agents do all she can")
         sp.add_argument("--note", help="a note on it")
         sp.add_argument("--session", help="this session's memory ID")
         sp.add_argument("--suggest", action="store_true", help="don't make it: suggest it, for the user to accept")
@@ -132,6 +136,20 @@ def run(argv, root) -> int:
     sp.add_argument("--session")
     sp.add_argument("--suggest", action="store_true")
     sp.add_argument("--why")
+    for name, h in (("start", "start an interval reminder"), ("stop", "stop it")):
+        sp = sub.add_parser(name, help=h)
+        sp.add_argument("id")
+        sp.add_argument("--session")
+    for name, h in (("accept", "accept a suggestion (only when the user lets agents do all she can)"),
+                    ("decline", "decline a suggestion (likewise)")):
+        sp = sub.add_parser(name, help=h)
+        sp.add_argument("sid")
+        sp.add_argument("--session")
+    sp = sub.add_parser("skip", help="skip a missed run (only when the user lets agents do all she can)")
+    sp.add_argument("id")
+    sp.add_argument("--due", required=True, help="the run's time, as the list shows it: 2026-12-12T09:00")
+    sp.add_argument("--session")
+    sp = sub.add_parser("settings", help="what the user lets agents do in the list (she sets it in Work's Settings)")
     sp = sub.add_parser("log", help="the list's log (of one item if given)")
     sp.add_argument("id", nargs="?")
     sp.add_argument("--limit", type=int, default=30)
@@ -159,6 +177,19 @@ def run(argv, root) -> int:
                         print(f"{k}: {item[k]}")
                 for e in tasks.history(a.id, 10):
                     print(f"  {e['at'][:16].replace('T', ' ')} {note.NAMES.get(e['by'], e['by'])}: {e['op']}")
+            return 0
+        if a.cmd == "settings":
+            from .store import agents_all
+            print("Agents may do all the user can in the list." if agents_all(tasks.state()) else
+                  "Agents are limited: a run's permissions, changes to a run she gave them, accepting, declining "
+                  "and skipping are hers (suggest instead). She can change this in Work's Settings.")
+            return 0
+        if a.cmd in ("start", "stop", "accept", "decline", "skip"):
+            fields = {"sid": a.sid} if a.cmd in ("accept", "decline") else {"id": a.id}
+            if a.cmd == "skip":
+                fields["due"] = _moment(a.due)
+            e = tasks.do(a.cmd, by, a.session, **fields)
+            print(f"Done: {a.cmd} {fields.get('sid') or fields.get('id')}.")
             return 0
         if a.cmd == "log":
             for e in tasks.history(a.id, a.limit):

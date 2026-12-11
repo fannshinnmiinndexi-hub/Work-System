@@ -62,6 +62,8 @@ contextBridge.exposeInMainWorld('cw', {
     units: () => ipcRenderer.invoke('app:units'),
     // Start Work when she signs in to Windows (sign-in.cjs).
     signIn: () => ipcRenderer.invoke('app:sign-in'), setSignIn: (on) => ipcRenderer.invoke('app:set-sign-in', on === true),
+    // The task list's switch: agents may do all she can in it (tasks.cjs; null when there is no list).
+    taskAgents: () => ipcRenderer.invoke('tasks:agents'), setTaskAgents: (on) => ipcRenderer.invoke('tasks:set-agents', on === true),
     defaultApps: () => ipcRenderer.invoke('app:default-apps'),
     onUnits: (cb) => on('app:units', cb),
     onOpenFile: (cb) => on('app:open-file', cb),

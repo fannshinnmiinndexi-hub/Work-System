@@ -167,4 +167,5 @@ def board(st: dict, now: datetime) -> dict:
         "items": items,
         "suggestions": [s for s in st["suggestions"].values() if s["state"] == "open"],
         "missed_runs": missed_runs(st, now),
+        "settings": st.get("settings", {"agents": "limited"}),
     }

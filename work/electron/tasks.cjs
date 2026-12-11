@@ -16,6 +16,7 @@ const { pathToFileURL } = require('node:url');
 
 const TICK_MS = 20000;
 const SIZE = { width: 360, height: 560 };
+const BUBBLE = 52; // the window folded to a round icon (her ask: "-" to collapse it, taking little space)
 // An item's sound: Work's chime, or an audio file of hers (taskman checks.py AUDIO_TYPES).
 const AUDIO = /\.(mp3|wav|ogg|oga|opus|m4a|aac|flac|webm)$/i;
 const soundUrl = (sound) => (typeof sound === 'string' && AUDIO.test(sound) && fs.existsSync(sound) ? pathToFileURL(sound).href : null);
@@ -95,7 +96,7 @@ function createPipe({ dreaming, python }) {
 function createTasks({ state, appearance, isolated, packaged, memorySetup, chatIn, openChat }) {
   const list = findList({ isolated, packaged, memorySetup });
   const pipe = list.error ? null : createPipe(list);
-  let win = null, popup = null, popupLoaded = null, timer = null, watcher = null, closing = false, started = false;
+  let win = null, bubble = null, popup = null, popupLoaded = null, timer = null, watcher = null, closing = false, started = false;
   const pops = []; // pop-ups waiting their turn: { kind, item, at, lines }
   let showing = null;
 
@@ -103,7 +104,9 @@ function createTasks({ state, appearance, isolated, packaged, memorySetup, chatI
   const saved = () => state.read().tasksWindow || {};
   const keep = (patch) => state.write({ tasksWindow: { ...saved(), ...patch } });
   const colours = () => { const c = appearance().colours.work; return { bg: c.bg, vars: c.vars, dark: appearance().theme === 'dark' }; };
-  const send = (channel, value) => { if (win && !win.isDestroyed()) win.webContents.send(channel, value); };
+  const send = (channel, value) => {
+    for (const w of [win, bubble]) if (w && !w.isDestroyed()) w.webContents.send(channel, value);
+  };
 
   // ---------- the window ----------
   function bounds() {
@@ -136,8 +139,63 @@ function createTasks({ state, appearance, isolated, packaged, memorySetup, chatI
     win.webContents.once('did-finish-load', () => { if (show && win && !closing) win.showInactive(); push(); });
     return win;
   }
+  // ---------- folded to a round icon ----------
+  const onScreen = (x, y, size) => screen.getAllDisplays().some((d) => { const a = d.workArea; return x >= a.x - 8 && y >= a.y - 8 && x + size <= a.x + a.width + 8 && y + size <= a.y + a.height + 8; });
+  function bubbleAt() {
+    const s = saved();
+    if (Number.isFinite(s.bubbleX) && Number.isFinite(s.bubbleY) && onScreen(s.bubbleX, s.bubbleY, BUBBLE)) return { x: s.bubbleX, y: s.bubbleY };
+    // At the window's top right corner, where its "-" was.
+    const b = win && !win.isDestroyed() ? win.getBounds() : bounds();
+    return { x: b.x + b.width - BUBBLE - 4, y: b.y + 4 };
+  }
+  function openBubble() {
+    if (closing) return null;
+    if (bubble && !bubble.isDestroyed()) return bubble;
+    bubble = new BrowserWindow({
+      ...bubbleAt(), width: BUBBLE, height: BUBBLE, frame: false, transparent: true, show: false, skipTaskbar: true, title: 'Tasks',
+      alwaysOnTop: true, resizable: false, maximizable: false, minimizable: false, fullscreenable: false, hasShadow: false,
+      webPreferences: { preload: path.join(__dirname, 'tasks-window-preload.cjs'), sandbox: true, contextIsolation: true },
+    });
+    bubble.webContents.on('will-navigate', (e) => e.preventDefault());
+    bubble.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    bubble.on('closed', () => { bubble = null; });
+    bubble.loadFile(path.join(__dirname, 'task-bubble.html'));
+    return bubble;
+  }
+  const folded = () => !!(bubble && !bubble.isDestroyed() && bubble.isVisible());
+  function collapse() {
+    const b = openBubble();
+    if (!b) return windowState();
+    const at = bubbleAt();
+    b.setBounds({ ...at, width: BUBBLE, height: BUBBLE });
+    const shown = () => { if (!closing && !b.isDestroyed()) b.showInactive(); };
+    if (b.webContents.isLoading()) b.webContents.once('did-finish-load', () => { shown(); push(); }); else { shown(); push(); }
+    if (win && !win.isDestroyed()) win.hide();
+    keep({ open: true, collapsed: true, bubbleX: at.x, bubbleY: at.y });
+    return windowState();
+  }
+  function expand(focus = true) {
+    if (bubble && !bubble.isDestroyed()) bubble.hide();
+    const w = openWindow(true);
+    if (w && w.isMinimized()) w.restore();
+    if (w && !w.webContents.isLoading()) { if (focus) { w.show(); w.focus(); } else w.showInactive(); }
+    keep({ open: true, collapsed: false });
+    return windowState();
+  }
+  function hideAll() {
+    if (bubble && !bubble.isDestroyed()) bubble.hide();
+    if (win && !win.isDestroyed()) win.hide();
+    keep({ open: false });
+    return windowState();
+  }
+  // What shows now: the window, the round icon, or nothing.
+  function windowState() {
+    if (folded()) return { showing: 'icon' };
+    return { showing: win && !win.isDestroyed() && win.isVisible() && !win.isMinimized() ? 'window' : 'hidden' };
+  }
   function toggle() {
-    if (!win || win.isDestroyed()) { openWindow(true); keep({ open: true }); return true; }
+    if (folded()) { expand(true); return true; }
+    if (!win || win.isDestroyed()) { openWindow(true); keep({ open: true, collapsed: false }); return true; }
     if (win.isVisible() && !win.isMinimized()) { win.hide(); keep({ open: false }); return false; }
     if (win.isMinimized()) win.restore();
     win.show(); win.focus(); keep({ open: true });
@@ -150,7 +208,7 @@ function createTasks({ state, appearance, isolated, packaged, memorySetup, chatI
     return { ...(await call('board', {})), folder: path.dirname(list.dreaming), dreaming: list.dreaming };
   }
   async function push() {
-    if (!win || win.isDestroyed()) return;
+    if ((!win || win.isDestroyed()) && (!bubble || bubble.isDestroyed())) return;
     send('tasks:board', await board().catch((e) => ({ error: e.message })));
   }
 
@@ -254,7 +312,7 @@ function createTasks({ state, appearance, isolated, packaged, memorySetup, chatI
   }
 
   // ---------- from the window and pop-ups ----------
-  const own = (e) => (win && !win.isDestroyed() && e.sender === win.webContents) || (popup && !popup.isDestroyed() && e.sender === popup.webContents);
+  const own = (e) => [win, bubble, popup].some((w) => w && !w.isDestroyed() && e.sender === w.webContents);
   const handle = (channel, fn) => ipcMain.handle(channel, (e, ...args) => { if (!own(e) || e.senderFrame !== e.sender.mainFrame) throw new Error('Untrusted task list request.'); return fn(e, ...args); });
   const CHANGES = new Set(['add', 'change', 'tick', 'untick', 'close', 'reopen', 'start', 'stop', 'accept', 'decline', 'skip']);
   handle('tasks:board', () => board());
@@ -282,9 +340,19 @@ function createTasks({ state, appearance, isolated, packaged, memorySetup, chatI
   // To hear an item's sound in the editor: its file's URL, if it's still there.
   handle('tasks:sound-url', (_e, sound) => soundUrl(sound));
   handle('tasks:window', (_e, what) => {
+    // The round icon: a click opens the window again; a drag moves it, kept where it ends.
+    if (what === 'expand') { expand(true); return {}; }
+    if (what && typeof what === 'object' && Array.isArray(what.move) && bubble && !bubble.isDestroyed()) {
+      const [dx, dy] = what.move.map((n) => Math.max(-4000, Math.min(4000, Math.round(Number(n) || 0))));
+      const [x, y] = bubble.getPosition();
+      bubble.setBounds({ x: x + dx, y: y + dy, width: BUBBLE, height: BUBBLE });
+      return {};
+    }
+    if (what === 'moved' && bubble && !bubble.isDestroyed()) { const [x, y] = bubble.getPosition(); keep({ bubbleX: x, bubbleY: y }); return {}; }
     if (!win || win.isDestroyed()) return {};
     if (what === 'on-top') { const on = !win.isAlwaysOnTop(); win.setAlwaysOnTop(on); keep({ onTop: on }); }
     else if (what === 'hide' && shortcutOn) { win.hide(); keep({ open: false }); }
+    else if (what === 'collapse') collapse();
     return { onTop: !!win?.isAlwaysOnTop(), shortcut: shortcutOn ? SHORTCUT : null };
   });
   handle('tasks:popup-fit', (_e, height) => { if (typeof height === 'number' && Number.isFinite(height)) place(height); });
@@ -312,6 +380,7 @@ function createTasks({ state, appearance, isolated, packaged, memorySetup, chatI
     shortcutOn = false;
     powerMonitor.removeListener('resume', onResume);
     if (win && !win.isDestroyed()) win.destroy();
+    if (bubble && !bubble.isDestroyed()) bubble.destroy();
     if (popup && !popup.isDestroyed()) popup.destroy();
     pops.length = 0;
   }
@@ -326,7 +395,7 @@ function createTasks({ state, appearance, isolated, packaged, memorySetup, chatI
       if (started || closing || !pipe) return;
       started = true;
       try { shortcutOn = globalShortcut.register(SHORTCUT, toggle); } catch { shortcutOn = false; }
-      if (saved().open !== false || !shortcutOn) openWindow(true);
+      if (saved().open !== false || !shortcutOn) { if (saved().collapsed && shortcutOn) collapse(); else openWindow(true); }
       tick(true);
       timer = setInterval(() => tick(false), TICK_MS);
       powerMonitor.on('resume', onResume);
@@ -338,6 +407,29 @@ function createTasks({ state, appearance, isolated, packaged, memorySetup, chatI
     themeChanged() { send('tasks:colours', colours()); if (popup && !popup.isDestroyed() && showing) popup.webContents.send('tasks:popup', { ...showing, colours: colours(), again: true }); },
     toggle,
     tick,
+    // An agent's work_tasks (agent-bridge.cjs): the window shown (without taking the focus), folded
+    // to its icon, or hidden; nothing else of hers moves.
+    agentWindow(op) {
+      if (!pipe) throw new Error(list.error || 'There is no task list here.');
+      if (!started) throw new Error('The task list starts with Work\'s first window.');
+      if (op === 'show') return expand(false);
+      if (op === 'collapse') return collapse();
+      if (op === 'hide') {
+        if (!shortcutOn) throw new Error(`Hiding it needs ${SHORTCUT} to bring it back, and another app holds that shortcut.`);
+        return hideAll();
+      }
+      if (op === 'status') return windowState();
+      throw new Error('action must be show, collapse, hide or status.');
+    },
+    // Her switch (Settings › General): agents limited in the list, or able to do all she can. Kept in
+    // the list's own log as her change, so `mem task` follows it.
+    async agentsAll() { if (!pipe) return null; return (await call('settings', {})).settings?.agents === 'all'; },
+    async setAgentsAll(on) {
+      if (!pipe) throw new Error(list.error || 'There is no task list here.');
+      const r = await call('settings', { agents: on ? 'all' : 'limited' });
+      push();
+      return r.settings?.agents === 'all';
+    },
     close() {
       if (closing) return;
       pause();
@@ -345,7 +437,7 @@ function createTasks({ state, appearance, isolated, packaged, memorySetup, chatI
       pipe?.stop();
     },
     // Tests: what the window and pop-ups hold.
-    test: { window: () => win, popup: () => popup, pops: () => pops.map((p) => ({ kind: p.kind, what: p.item?.what, lines: p.lines })), call, board, run, check },
+    test: { window: () => win, bubble: () => bubble, popup: () => popup, pops: () => pops.map((p) => ({ kind: p.kind, what: p.item?.what, lines: p.lines })), call, board, run, check },
   };
 }
 

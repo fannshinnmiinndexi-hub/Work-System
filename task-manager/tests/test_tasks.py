@@ -95,13 +95,53 @@ class Store(Base):
         self.tasks.do("change", "user", None, id=run, set={"message": "Tidy the folder, then list what moved"})
         self.assertEqual(self.tasks.item(run)["message"], "Tidy the folder, then list what moved")
 
+    def test_a_suggested_run_with_permissions_is_hers_to_give(self):
+        run = self.add(what="Clean up", owner="claude", when="2026-12-12T09:00", message="Tidy the folder", permissions="acceptEdits")
+        # Checked as she would accept it: a run's permissions, or a change to a run she gave them.
+        a = self.tasks.do("suggest", "claude", None, change={"op": "add", "item": {"what": "Sort photos", "owner": "claude", "permissions": "auto"}})
+        b = self.tasks.do("suggest", "claude", None, change={"op": "change", "id": run, "set": {"message": "Tidy, then list what moved"}})
+        with self.assertRaises(Refused):  # an agent doesn't accept for her
+            self.tasks.do("accept", "claude", None, sid=a["sid"])
+        self.tasks.do("accept", "user", None, sid=a["sid"])
+        self.tasks.do("accept", "user", None, sid=b["sid"])
+        st = self.tasks.state()
+        self.assertEqual(st["items"][a["change"]["id"]]["permissions"], "auto")
+        self.assertEqual(st["items"][run]["message"], "Tidy, then list what moved")
+
+    def test_agents_may_do_all_she_can_when_she_says_so(self):
+        run = self.add(what="Clean up", owner="claude", when="2026-12-10T09:00", message="Tidy the folder", permissions="acceptEdits")
+        s = self.tasks.do("suggest", "codex", None, change={"op": "add", "item": {"what": "Call the office"}})
+        limited = (("change", {"id": run, "set": {"message": "Something else"}}), ("change", {"id": run, "set": {"permissions": "bypass"}}),
+                   ("accept", {"sid": s["sid"]}), ("skip", {"id": run, "due": "2026-12-10T09:00"}))
+        for op, fields in limited:
+            with self.assertRaises(Refused, msg=op):
+                self.tasks.do(op, "claude", None, **fields)
+        with self.assertRaises(Refused):  # the switch is hers alone
+            self.tasks.do("settings", "claude", None, agents="all")
+        with self.assertRaises(Refused):
+            self.tasks.do("settings", "user", None, agents="everything")
+        self.tasks.do("settings", "user", None, agents="all")
+        self.assertEqual(clock.board(self.tasks.state(), NOW)["settings"], {"agents": "all"})
+        for op, fields in limited:
+            self.tasks.do(op, "claude", "20261211-c5e2", **fields)
+        st = self.tasks.state()
+        self.assertEqual((st["items"][run]["message"], st["items"][run]["permissions"]), ("Something else", "bypass"))
+        self.assertEqual(st["suggestions"][s["sid"]]["decided"]["by"], "claude")
+        self.assertIn("2026-12-10T09:00", st["items"][run]["skipped"])
+        self.assertIn("lets agents do all she can", note.start_lines(self.root, "mem", NOW))
+        # Off again: limited again; what was done stays, and says who did it.
+        self.tasks.do("settings", "user", None, agents="limited")
+        with self.assertRaises(Refused):
+            self.tasks.do("change", "claude", None, id=run, set={"message": "Again"})
+        self.assertEqual([e["by"] for e in self.tasks.history(run) if e["op"] in ("change", "skip")], ["claude", "claude", "claude"])
+
     def test_suggestions_wait_for_her(self):
         e = self.tasks.do("suggest", "claude", "20261211-536b", change={"op": "add", "item": {"what": "Ask about the reply", "check_by": "2026-12-15"}}, why="She said she'd wait a week")
         self.assertEqual(self.tasks.state()["items"], {})
         with self.assertRaises(Refused):
             self.tasks.do("suggest", "user", None, change={"op": "add", "item": {"what": "x"}})
         with self.assertRaises(Refused):  # checked when suggested
-            self.tasks.do("suggest", "claude", None, change={"op": "add", "item": {"what": "x", "owner": "claude", "permissions": "auto"}})
+            self.tasks.do("suggest", "claude", None, change={"op": "add", "item": {"what": ""}})
         self.tasks.do("accept", "user", None, sid=e["sid"])
         st = self.tasks.state()
         item = st["items"][e["change"]["id"]]
@@ -229,6 +269,18 @@ class Command(Base):
         code, out, err = self.run_cli("change", sid, "--at", "someday")
         self.assertEqual(code, 2)
         self.assertIn("Refused", err)
+        # Accepting, declining and skipping wait for her switch; settings says which way it is.
+        code, out, _ = self.run_cli("settings")
+        self.assertIn("limited", out)
+        sug = next(s for s in self.tasks.state()["suggestions"].values() if s["state"] == "open")
+        code, out, err = self.run_cli("accept", sug["sid"])
+        self.assertEqual(code, 2, out)
+        self.tasks.do("settings", "user", None, agents="all")
+        code, out, err = self.run_cli("accept", sug["sid"], "--session", "20261211-c5e2")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.tasks.item(sid)["state"], "done")
+        self.run_cli("change", sid, "--permissions", "auto")
+        self.assertNotIn("permissions", self.tasks.item(sid), "an item of hers has no run permissions")
         # Codex, told by its environment.
         self.run_cli("add", "From Codex", env={"CODEX_THREAD_ID": "x"})
         self.assertIn("codex", [i["made"]["by"] for i in self.tasks.state()["items"].values()])

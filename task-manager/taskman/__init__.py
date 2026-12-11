@@ -5,4 +5,4 @@ clock: when items are due, today, overdue. cli: `mem task`, the agents' command.
 way in (`tasktool --pipe`). note: the lines a session starts with.
 """
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"

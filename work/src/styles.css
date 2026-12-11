@@ -228,6 +228,8 @@ body.resizing webview, body.resizing iframe { pointer-events: none; }
 .addr { flex: 1; min-width: 0; height: 34px; margin-left: 8px; border: 1px solid transparent; border-radius: 999px; font: inherit; font-size: 14px; color: var(--fg); outline: 0; background: var(--pill); padding: 0 14px; transition: background var(--ease), border-color var(--ease); }
 .addr::placeholder { color: var(--faint); }
 .addr:focus { background: var(--bg); border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.handoff-bar { display: flex; align-items: center; gap: 8px; padding: 7px 10px; flex: none; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--accent) 12%, var(--bg)); font-size: 13px; }
+.handoff-bar .handoff-text { flex: 1; min-width: 0; }
 .nav-loading { position: absolute; left: 0; bottom: -1px; height: 2px; width: 32%; background: var(--accent); animation: nav-loading 1.2s infinite; pointer-events: none; }
 @keyframes nav-loading { from { transform: translateX(-100%); } to { transform: translateX(315%); } }
 @media (prefers-reduced-motion: reduce) { .nav-loading { animation: none; width: 100%; } }

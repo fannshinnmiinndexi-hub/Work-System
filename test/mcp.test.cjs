@@ -68,6 +68,7 @@ test('helper authenticates, sends ancestor PIDs, and drains replies larger than 
     assert.match(replies.get(0).result.instructions, /never open the panel/);
     assert.ok(replies.get(1).result.tools.some(t => t.name === 'browser_open_panel'));
     assert.ok(replies.get(1).result.tools.some(t => t.name === 'work_panel'));
+    assert.ok(replies.get(1).result.tools.some(t => t.name === 'work_tasks'));
     assert.equal(replies.get(2).result.content[0].text, '浏览器');
     assert.deepEqual(replies.get(3).result, {});
     assert.equal(replies.get(4).result.content[0].data, large);

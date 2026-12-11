@@ -3,7 +3,7 @@
 import sys as _sys
 from pathlib import Path as _Path
 
-__version__ = "0.6.17"
+__version__ = "0.6.18"
 
 # Packages kept inside the project (vendor/py), e.g. tiktoken, so nothing is installed system-wide.
 _vendor = _Path(__file__).resolve().parent.parent / "vendor" / "py"

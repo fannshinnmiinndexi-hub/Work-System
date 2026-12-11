@@ -53,6 +53,16 @@ function pageAgent(a) {
     return s.visibility === 'visible' && Number(s.opacity) > 0.05 && (!e.checkVisibility ||
       e.checkVisibility({ opacityProperty: true, visibilityProperty: true }));
   };
+  // For a click: laid out, not hidden by CSS, in a shown frame. Opacity is left to the hit test, since
+  // toolbars that fade in under the mouse (her report: QQ Mail's Preview, refused by ref as "not
+  // visible" though on screen) show once the click's mouse moves there. The hit test still refuses covers.
+  const rendered = (e) => {
+    const r = e.getBoundingClientRect();
+    if (r.width < 1 || r.height < 1) return false;
+    const view = viewOf(e);
+    if (!view || (view !== window && (!view.frameElement || !rendered(view.frameElement)))) return false;
+    return styleOf(e).visibility === 'visible' && (!e.checkVisibility || e.checkVisibility({ visibilityProperty: true }));
+  };
   const label = (e) => clean(
     e.getAttribute('aria-labelledby')?.split(/\s+/).map(id => e.getRootNode().getElementById(id)?.textContent || '').join(' ').trim() ||
     e.getAttribute('aria-label') ||
@@ -81,6 +91,18 @@ function pageAgent(a) {
     }
     return id;
   };
+  // What a short element holds beyond its shown text: its title, or text it hides (her report: QQ Mail's
+  // "To" chip showed only a name; the address came after a click). So a recipient can be checked first.
+  const fullOf = (e, shown) => {
+    const t = clean(e.getAttribute('title'));
+    const lower = clean(shown).toLowerCase();
+    if (t && !lower.includes(t.toLowerCase())) return t.slice(0, 200);
+    if (lower.length > 80 || e.matches('input,textarea,select')) return '';
+    const parts = [], walk = e.ownerDocument.createTreeWalker(e, NodeFilter.SHOW_TEXT);
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) if (!n.parentElement?.closest('svg,style,script,noscript,template')) parts.push(n.textContent);
+    const all = clean(parts.join(' '));
+    return all.length <= 200 && all.toLowerCase() !== lower && !lower.includes(all.toLowerCase()) ? all : '';
+  };
   const disabled = e => e.matches(':disabled') || e.control?.matches(':disabled') || !!e.closest('[aria-disabled="true"],[inert],select:disabled');
   const describe = (e) => {
     const tag = e.tagName.toLowerCase();
@@ -89,6 +111,8 @@ function pageAgent(a) {
     const parts = [`[${refOf(e)}] ${kind}`];
     const text = label(e);
     if (text) parts.push(JSON.stringify(text.length > 80 ? text.slice(0, 80) + '…' : text));
+    const full = fullOf(e, text);
+    if (full) parts.push(`full=${JSON.stringify(full)}`);
     if (tag === 'a' && e.href && !/^javascript:/i.test(e.getAttribute('href') || '')) parts.push('→ ' + (e.href.length > 120 ? e.href.slice(0, 120) + '…' : e.href));
     if (['input', 'textarea', 'select'].includes(tag)) {
       if (e.name) parts.push(`name=${e.name}`);
@@ -233,6 +257,12 @@ function pageAgent(a) {
     const all = candidates();
     const from = Math.max(0, Number(a.elementOffset) || 0);
     const next = document.querySelector('link[rel~="next"][href], a[rel~="next"][href]');
+    // Shown elements outside the list whose title says more than their text (chips, names, short labels).
+    const listed = new Set(all);
+    const titled = allScopes().flatMap(({ scope }) => [...scope.querySelectorAll('[title]')])
+      .filter(e => !listed.has(e) && !e.closest('svg') && visible(e))
+      .map(e => { const shown = clean(e.innerText); const full = shown && shown.length <= 80 && fullOf(e, shown); return full ? `"${shown}" full=${JSON.stringify(full)}` : null; })
+      .filter(Boolean).slice(0, 100);
     return {
       title: document.title, url: location.href,
       text: part, textOffset: offset, textLength: text.length,
@@ -241,6 +271,7 @@ function pageAgent(a) {
       scrollPanes: panes().slice(0, 80).map(e => ({ ref: refOf(e), label: label(e).slice(0, 100) || e.id || null,
         role: e.getAttribute('role') || e.tagName.toLowerCase(), ...scrollInfo(e) })),
       nextPageLink: next ? next.href : null,
+      ...(titled.length ? { titles: titled } : {}),
       elements: all.slice(from, from + a.elementChunk).map(describe),
       elementOffset: from, elementsTotal: all.length,
       nextElementOffset: from + a.elementChunk < all.length ? from + a.elementChunk : null,
@@ -252,7 +283,7 @@ function pageAgent(a) {
     const e = r.e;
     if (e.tagName === 'OPTION') return { error: 'For a native option, use browser_fill on its select with the option label or value.' };
     if (disabled(e)) return { error: 'The element is disabled.' };
-    if (!visible(e)) return { error: 'The element is not visible.' };
+    if (!rendered(e)) return { error: 'The element is not visible (hidden, or not laid out). Inspect the page again.' };
     if (!innerWidth || !innerHeight) return { needsViewport: true };
     e.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
     const b = e.getBoundingClientRect();
@@ -355,6 +386,35 @@ function pageAgent(a) {
     }
     return { found: !!document.body && matches(document.body) };
   }
+  // A sign-in the page asks for (her ask: say clearly when a profile tab lands on a login page):
+  // a shown password field, a one-time code (2FA), or an address that is a sign-in page.
+  if (a.action === 'sign-in') {
+    const shown = (sel) => { try { return queryAll(sel).filter(visible); } catch { return []; } };
+    // A check that a human is here (her report: Cloudflare's "Just a moment..." and its checkbox, the
+    // reCAPTCHA demo came back with nothing): a whole-page challenge, or a shown widget. Only the user
+    // can do it. Invisible ones (reCAPTCHA v3's badge, size=invisible) are left out.
+    const challengePage = /^(just a moment|one more step|attention required|verify you are human|请稍候)/i.test(clean(document.title)) ||
+      !!document.querySelector('#challenge-form, #challenge-running, #cf-challenge-running, #challenge-stage, script[src*="/cdn-cgi/challenge-platform/"]');
+    const widgets = [
+      ['Cloudflare', 'iframe[src*="challenges.cloudflare.com"], .cf-turnstile, [data-sitekey][class*="turnstile"]'],
+      ['reCAPTCHA', 'iframe[src*="/recaptcha/api2/anchor"], iframe[src*="/recaptcha/enterprise/anchor"], iframe[src*="/recaptcha/api2/bframe"], iframe[title*="recaptcha" i]'],
+      ['hCaptcha', 'iframe[src*="hcaptcha.com"], .h-captcha'],
+    ].map(([name, sel]) => [name, shown(sel).filter(e => !e.closest('.grecaptcha-badge') && !/[?&#]size=invisible/.test(e.getAttribute('src') || '') && e.getBoundingClientRect().height > 20)])
+      .find(([, list]) => list.length);
+    if (challengePage || widgets) {
+      const what = widgets ? `a ${widgets[0]} check` : 'a security check (the whole page)';
+      return { needed: true, kind: 'verification', reason: `The page asks to verify a human is here: ${what}. Only the user can do it.` };
+    }
+    if (shown('input[type="password"]').length) return { needed: true, kind: 'password', reason: 'The page asks for a password.' };
+    const code = shown('input[autocomplete="one-time-code"], input[name*="otp" i], input[id*="otp" i], input[name*="totp" i], input[name*="2fa" i], input[id*="2fa" i], input[name*="verification" i][inputmode="numeric"]');
+    if (code.length) return { needed: true, kind: 'code', reason: 'The page asks for a verification code (two-step sign-in).' };
+    let where = '';
+    try { where = location.hostname + location.pathname; } catch {}
+    if (/(^|[./-])(log-?in|sign-?in|signon|sso|oauth2?|auth(orize)?|session\/new|accounts?\.[^/]+\/(v\d\/)?(signin|login|servicelogin))([./?#-]|$)/i.test(where)) {
+      return { needed: true, kind: 'page', reason: 'The address is a sign-in page.' };
+    }
+    return { needed: false };
+  }
   if (a.action === 'scroll-info' || a.action === 'pane-rect') {
     const p = pane();
     if (p.error) return p;
@@ -434,8 +494,35 @@ async function settled(target, run) {
   } finally { target.removeListener('did-start-navigation', onNav); }
 }
 
-const pageState = async (target) => ({ url: target.getURL(), title: target.getTitle(),
-  scroll: await withTimeout(inPage(target, { action: 'scroll-info' }).catch(() => null), 5000, null) });
+// After a load: a page that sends itself on (a script's redirect, like a sign-in's "jump" page) is
+// followed, so the address returned is where it landed (her report: QQ Mail's open came back on
+// login_jump.html). Waits `quiet` ms for a next hop after each load, at most `max` ms in all.
+async function arrived(target, { quiet = 1000, max = 12000 } = {}) {
+  const until = Date.now() + max;
+  let hops = 0;
+  while (!target.isDestroyed() && Date.now() < until) {
+    const moved = target.isLoading() || await new Promise((resolve) => {
+      const onNav = (e, url, inPlace, mainFrame) => {
+        const d = e && typeof e === 'object' && 'isMainFrame' in e ? e : { isMainFrame: mainFrame, isSameDocument: inPlace };
+        if (d.isMainFrame && !d.isSameDocument) finish(true);
+      };
+      const finish = (value) => { clearTimeout(timer); target.removeListener('did-start-navigation', onNav); resolve(value); };
+      const timer = setTimeout(() => finish(false), Math.min(quiet, Math.max(0, until - Date.now())));
+      target.on('did-start-navigation', onNav);
+    });
+    if (!moved || target.isDestroyed()) break;
+    hops++;
+    await settled(target, async () => {});
+  }
+  return hops;
+}
+
+const signInState = (target) => withTimeout(inPage(target, { action: 'sign-in' }).catch(() => null), 3000, null);
+const pageState = async (target) => {
+  const [scroll, signIn] = await Promise.all([withTimeout(inPage(target, { action: 'scroll-info' }).catch(() => null), 5000, null), signInState(target)]);
+  // Only when one is asked for: "signIn": { needed, kind (password, code, page), reason }.
+  return { url: target.getURL(), title: target.getTitle(), scroll, ...(signIn?.needed ? { signIn } : {}) };
+};
 
 function sendInput(target, signal) {
   const connection = target.debugger;
@@ -511,6 +598,7 @@ async function navigate(target, command) {
   }
   const url = httpUrl(command.url);
   await settled(target, () => target.loadURL(url).catch((e) => { if (e.code !== 'ERR_ABORTED') throw e; }));
+  await arrived(target);
   return pageState(target);
 }
 
@@ -630,4 +718,4 @@ async function wait(target, command) {
   }
 }
 
-module.exports = { inspect, click, fill, scroll, navigate, httpUrl, press, wait, validateWait, paneRect, settled, pageState };
+module.exports = { inspect, click, fill, scroll, navigate, httpUrl, press, wait, validateWait, paneRect, settled, arrived, pageState };

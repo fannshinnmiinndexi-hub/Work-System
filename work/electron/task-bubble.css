@@ -1,0 +1,8 @@
+/* The task list folded to a round icon (tasks.cjs collapse): Work's colours, a count of what is due today. */
+html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; user-select: none; }
+#bubble { position: absolute; inset: 4px; border-radius: 50%; border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--line)); background: var(--surface, var(--bg)); color: var(--accent); display: grid; place-items: center; cursor: pointer; padding: 0; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22), inset 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent); }
+#bubble:hover { background: var(--hover, var(--surface)); }
+#bubble:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+#bubble svg { width: 20px; height: 20px; }
+#count { position: absolute; top: -3px; right: -3px; min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box; border-radius: 8px; background: var(--accent); color: var(--primary-ink, #fff); font: 600 10.5px/16px "Segoe UI", sans-serif; text-align: center; }
+#count.late { background: #d0453a; color: #fff; }

@@ -229,10 +229,40 @@ test('Tasks: the window, the clock, pop-ups, missed times, a run and Check', { t
     await tw.locator('.item', { hasText: 'Say hi' }).getByRole('button', { name: 'Open', exact: true }).click();
     await until(() => pc.evaluate((c) => window.__app.chat.current?.id === c, conversation), 'Open did not show the run.', 20000);
 
-    // The window: no collapse (she won't use it), off the top, hidden and back (Ctrl+Alt+T's toggle).
-    assert.equal(await tw.locator('#collapse').count(), 0);
-    // Hide only with the shortcut to bring it back (Ctrl+Alt+T, unless another app holds it).
     const keys = await tw.evaluate(() => window.tasks.window('state'));
+    // The window's "–" folds it into a round icon at its top right; a click on the icon opens it again.
+    const bubbleShape = () => app.evaluate(() => { const b = global.__workTasks.bubble(); return b && !b.isDestroyed() ? { visible: b.isVisible(), onTop: b.isAlwaysOnTop(), ...b.getBounds() } : null; });
+    await tw.click('#collapse');
+    const icon = await until(async () => { const b = await bubbleShape(); return b?.visible && b; }, 'The window did not fold to its icon.');
+    assert.equal((await shape()).visible, false);
+    assert.ok(icon.onTop && near(icon.width, 52) && near(icon.height, 52), JSON.stringify(icon));
+    const bp = await until(async () => app.windows().find((p) => p.url().endsWith('task-bubble.html')), 'No icon page.');
+    await until(() => bp.evaluate(() => !document.getElementById('count').hidden), 'The icon shows no count.');
+    assert.equal(JSON.parse(fs.readFileSync(path.join(data, 'state.json'), 'utf8')).tasksWindow.collapsed, true);
+    // A drag moves it (and it stays there); a click opens the window.
+    await bp.evaluate(() => window.tasks.window({ move: [-30, 40] }));
+    await bp.evaluate(() => window.tasks.window('moved'));
+    const moved = await bubbleShape();
+    assert.ok(near(moved.x, icon.x - 30) && near(moved.y, icon.y + 40), JSON.stringify(moved));
+    await bp.click('#bubble');
+    await until(async () => (await shape())?.visible, 'A click on the icon did not open the window.');
+    assert.equal((await bubbleShape()).visible, false);
+    // An agent's work_tasks: shown without the focus, folded, hidden, and what shows now.
+    const agent = (op) => app.evaluate((_, op) => global.__workTasks.agentWindow(op), op);
+    assert.deepEqual(await agent('collapse'), { showing: 'icon' });
+    const back = await bubbleShape();
+    assert.ok(near(back.x, moved.x) && near(back.y, moved.y), 'The icon comes back where it was dragged.');
+    assert.deepEqual(await agent('show'), { showing: 'window' });
+    if (keys.shortcut) assert.deepEqual(await agent('hide'), { showing: 'hidden' });
+    assert.deepEqual(await agent('show'), { showing: 'window' });
+    // Her switch in Settings: agents may do all she can in the list; kept in the list's log as hers.
+    assert.equal(await pc.evaluate(() => window.cw.app.taskAgents()), false);
+    assert.equal(await pc.evaluate(() => window.cw.app.setTaskAgents(true)), true);
+    assert.deepEqual(entries().filter((e) => e.op === 'settings').map((e) => [e.by, e.agents]), [['user', 'all']]);
+    assert.equal(await pc.evaluate(() => window.cw.app.setTaskAgents(false)), false);
+
+    // Off the top, hidden and back (Ctrl+Alt+T's toggle).
+    // Hide only with the shortcut to bring it back (Ctrl+Alt+T, unless another app holds it).
     assert.ok(keys.shortcut === 'Ctrl+Alt+T' || keys.shortcut === null);
     assert.equal(await tw.locator('#hide').isVisible(), !!keys.shortcut);
     await tw.click('#ontop');

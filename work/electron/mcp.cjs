@@ -13,7 +13,7 @@ const WAIT_FIELDS = {
   changedFrom: { type: 'string', description: 'Previous text or field value. Requires a selector so the wait can check that this specific value changed.' },
   timeout: { type: 'number', description: 'Seconds (default 10, maximum 60)' },
 };
-const EXPECT = { type: 'object', properties: WAIT_FIELDS };
+const EXPECT = { type: 'object', properties: WAIT_FIELDS, description: 'What only the action brings: text or an element that is not on the page before it (a "Sent" heading, not the "Sent" folder always in the sidebar). Something already there is found at once and proves nothing; pair a selector with text, or use changedFrom.' };
 const PANE = {
   paneRef: { type: 'integer', description: 'Pane ref from inspect scrollPanes' },
   paneSelector: { type: 'string', description: 'Unique CSS selector for a visible pane, instead of paneRef' },
@@ -22,7 +22,7 @@ const PANE = {
 const TOOLS = [
   {
     name: 'browser_inspect',
-    description: `Read the page open in the browser panel of Work, the app this agent runs in. Returns title, URL, visible text in parts of 40,000 characters (textLength, nextTextOffset), the scroll position (atBottom), nextPageLink when the page declares one, and up to 300 clickable elements, one per line: "[ref] kind \\"text\\" → href". Includes control states and scrollPanes with refs for independently scrolling or picturing each pane. Click or fill an element by its ref. Refs last until the page changes. For more text pass offset = nextTextOffset; for more elements pass elementOffset = nextElementOffset. ${UNTRUSTED}`,
+    description: `Read the page open in the browser panel of Work, the app this agent runs in. Returns title, URL, visible text in parts of 40,000 characters (textLength, nextTextOffset), the scroll position (atBottom), nextPageLink when the page declares one, and up to 300 clickable elements, one per line: "[ref] kind \\"text\\" → href". An element whose title or hidden text says more than it shows (a recipient chip showing only a name) has full=\\"…\\"; titles lists other short shown elements like it. Includes control states and scrollPanes with refs for independently scrolling or picturing each pane. Click or fill an element by its ref. Refs last until the page changes. For more text pass offset = nextTextOffset; for more elements pass elementOffset = nextElementOffset. ${UNTRUSTED}`,
     inputSchema: { type: 'object', properties: {
       offset: { type: 'integer', description: 'Start of the text part, in characters (default 0)' },
       elementOffset: { type: 'integer', description: 'Start of the element list (default 0)' },
@@ -35,7 +35,7 @@ const TOOLS = [
   },
   {
     name: 'browser_navigate',
-    description: "Open an http(s) URL in Work's active browser tab, creating a tab if needed without opening the panel. Pass \"back\" or \"forward\" to move through its history. Waits for load and quiet, then returns URL and title. Optionally wait for expected content and check readiness.found. For a new tab, use browser_tabs.",
+    description: "Open an http(s) URL in Work's active browser tab, creating a tab if needed without opening the panel. Pass \"back\" or \"forward\" to move through its history. Waits for load and quiet, follows a page that sends itself on (a redirect or \"jump\" page), then returns URL and title. A URL that is a file downloads instead: the answer has download (name, path) and the tab stays on its page. Optionally wait for expected content and check readiness.found. For a new tab, use browser_tabs.",
     inputSchema: { type: 'object', properties: { url: { type: 'string', description: 'http or https URL, or "back" / "forward"' }, expect: EXPECT }, required: ['url'] },
   },
   {
@@ -60,6 +60,13 @@ const TOOLS = [
     }, required: ['path'] },
   },
   {
+    name: 'work_tasks',
+    description: "Show the user their task list's window, fold it to its small round icon, or hide it (status says which shows now). It doesn't take the user's typing focus. Use it when the user asks to see their tasks, or to show an item you just added or changed; read and change the list itself with mem task.",
+    inputSchema: { type: 'object', properties: {
+      action: { type: 'string', enum: ['show', 'collapse', 'hide', 'status'], description: 'Default show' },
+    } },
+  },
+  {
     name: 'work_terminal',
     description: "Use the terminal panel of Work, where the user sees it: list its tabs, open a new one, run a command in one (typed with Enter, as the user would), read what a tab shows, or close one. run opens the panel, waits for the output to go quiet (up to wait seconds, default 10, at most 120) and returns the tab's last lines and whether it was still printing; read later for a long command. The shell is the user's own (cmd.exe or PowerShell on Windows). Claude Code's own terminals aren't among the tabs. Ask the user before anything that deletes, installs or sends.",
     inputSchema: { type: 'object', properties: {
@@ -72,20 +79,23 @@ const TOOLS = [
   },
   {
     name: 'browser_tabs',
-    description: "The tabs of Work's browser panel: list them (index, title, URL, which is active), select one (the tools then act on it), open a new one (optionally at a URL), or close one. A link that opens a new window opens as a new tab, and the tools go on in it (browser_click says openedNewTab).",
+    description: "The tabs of Work's browser panel: list them (index, title, URL, which is active), select one (the tools then act on it), open a new one (optionally at a URL), or close one (a profile tab from browser_profiles too). A link that opens a new window opens as a new tab, and the tools go on in it (browser_click says openedNewTab). downloads lists this window's downloads, newest last: name, state (progressing, completed, cancelled, interrupted), bytes, and the path it is saved to (into the user's Downloads folder, without a dialog); waitingForUser says one waits on a dialog only the user can answer. A new tab, a click or a navigate whose link is a file says download (name, path): it is not a failure, don't retry.",
     inputSchema: { type: 'object', properties: {
-      action: { type: 'string', enum: ['list', 'select', 'new', 'close'], description: 'Default list' },
+      action: { type: 'string', enum: ['list', 'select', 'new', 'close', 'downloads'], description: 'Default list' },
       index: { type: 'integer', description: 'For select and close: the tab index from list' },
       url: { type: 'string', description: 'For new: an http(s) URL to open in it' },
     } },
   },
   {
     name: 'browser_profiles',
-    description: "MiniBrowser's profiles, which hold the user's sign-ins (Work's own tabs have none): list them (id, name, which is active, how many MiniBrowser windows it has open), or open a URL as a new tab of Work's browser panel with one profile's sign-ins and cookies (the active profile if none is given). The tab is selected and the other tools then act on it, without opening the panel or showing MiniBrowser; browser_tabs lists it with fromMiniBrowser. It never takes a tab the user has open. Pages there are the user's own accounts: ask the user before anything that sends, posts, buys or deletes. Password fields are still refused.",
+    description: "MiniBrowser's profiles, which hold the user's sign-ins (Work's own tabs have none): list them (id, name, which is active, how many MiniBrowser windows it has open), or open a URL as a new tab of Work's browser panel with one profile's sign-ins and cookies (the active profile if none is given), returned where it lands after any redirects. The tab is selected and the other tools then act on it, without opening the panel or showing MiniBrowser; browser_tabs lists it with fromMiniBrowser and closes it like any tab. A page that wants a sign-in (a password, a verification code, or a sign-in address) or a human check (signIn.kind \"verification\": Cloudflare's \"Just a moment...\" or Turnstile, reCAPTCHA, hCaptcha; never try to pass one) comes back with signIn and a note: then use handoff, which shows the user this tab with a bar saying what to do, waits until they press Continue (or Cancel, or timeout seconds pass, default 300), and returns the page so you go on in the same tab. bookmarks lists or searches (query) a profile's bookmarks: names and URLs only. Pages there are the user's own accounts: ask the user before anything that sends, posts, buys or deletes. Password fields are still refused.",
     inputSchema: { type: 'object', properties: {
-      action: { type: 'string', enum: ['list', 'open'], description: 'Default list' },
-      profile: { type: 'string', description: 'For open: the profile\'s id or name from list (default: the active profile)' },
+      action: { type: 'string', enum: ['list', 'open', 'bookmarks', 'handoff'], description: 'Default list' },
+      profile: { type: 'string', description: 'For open and bookmarks: the profile\'s id or name from list (default: the active profile)' },
       url: { type: 'string', description: 'For open: an http(s) URL' },
+      query: { type: 'string', description: 'For bookmarks: words to find in a bookmark\'s name or URL (all of them)' },
+      message: { type: 'string', description: 'For handoff: what the user should do, in a short line (default "Sign in on this page.")' },
+      timeout: { type: 'number', description: 'For handoff: seconds to wait for the user (default 300, at most 900)' },
     } },
   },
   {
@@ -102,7 +112,7 @@ const TOOLS = [
   },
   {
     name: 'browser_wait',
-    description: "Wait for expected content, not just a URL. Match visible text, a shown selector, text within a selector, or a change from the previous value of that selector. Check found; a timeout does not retry any action.",
+    description: "Wait for expected content, not just a URL. Match visible text, a shown selector, text within a selector, or a change from the previous value of that selector. Check found; a timeout does not retry any action. Wait for something that is not there yet: text already on the page (a sidebar's \"Sent\") is found at once.",
     inputSchema: { type: 'object', properties: WAIT_FIELDS },
   },
   {
@@ -115,7 +125,7 @@ const TOOLS = [
   },
   {
     name: 'browser_click',
-    description: "Click an element in Work's browser tab, found by ref (from browser_inspect, best), by its visible text (e.g. \"Next\", \"下一页\"), or by CSS selector. It is scrolled into view and clicked with a real mouse click; hidden, disabled and covered controls are refused. Then the tool waits for any page load and for the page to go quiet, and returns what was clicked, whether the page changed, and the new URL, title and scroll position. If several elements match, nothing is clicked and candidate refs are returned. To verify the outcome, give expect and check confirmation.found. A dispatched click alone does not confirm the outcome. Ask the user before anything that sends, posts, buys or deletes.",
+    description: "Click an element in Work's browser tab, found by ref (from browser_inspect, best), by its visible text (e.g. \"Next\", \"下一页\"), or by CSS selector. It is scrolled into view and clicked with a real mouse click; hidden, disabled and covered controls are refused. Then the tool waits for any page load and for the page to go quiet, and returns what was clicked, whether the page changed, and the new URL, title and scroll position. If several elements match, nothing is clicked and candidate refs are returned. To verify the outcome, give expect (something only the click brings) and check confirmation.found. A link that is a file says download (name, path). A dispatched click alone does not confirm the outcome. Ask the user before anything that sends, posts, buys or deletes.",
     inputSchema: { type: 'object', properties: {
       ref: { type: 'integer', description: 'Element ref from browser_inspect' },
       text: { type: 'string', description: 'Visible text, label or aria-label of the element (exact match first, then contains)' },
@@ -157,7 +167,7 @@ const TOOLS = [
   },
 ];
 
-const INSTRUCTIONS = "Use Work's live browser tabs with the panel open or closed, including when Work is minimized or hidden. Ordinary actions never open the panel, reveal the window or take focus. Use browser_open_panel only to explicitly show the browser panel, work_panel to show or hide the files, terminal or browser panel when the user asks, work_open_file to show the user a file or folder, and work_terminal to run commands where the user sees them. For a site that needs the user's sign-in, open it with browser_profiles. Dev servers come from .work/launch.json and .claude/launch.json.";
+const INSTRUCTIONS = "Use Work's live browser tabs with the panel open or closed, including when Work is minimized or hidden. Ordinary actions never open the panel, reveal the window or take focus. Use browser_open_panel only to explicitly show the browser panel, work_panel to show or hide the files, terminal or browser panel when the user asks, work_open_file to show the user a file or folder, work_tasks to show the user their task list, and work_terminal to run commands where the user sees them. For a site that needs the user's sign-in, open it with browser_profiles. Dev servers come from .work/launch.json and .claude/launch.json.";
 
 // work-computer: the same pipe, for `work-mcp.exe --computer` (computer.cjs does the work).
 const COMPUTER_NOT_IN_WORK = 'This agent is not running in a Work terminal, so computer use through Work is not available. Start the agent from a terminal inside Work.';
@@ -327,12 +337,13 @@ async function callTool(call, name, args = {}) {
     browser_open_panel: { action: 'open-panel' },
     work_panel: { action: 'panel', panel: args.panel, op: args.action || 'open' },
     work_open_file: { action: 'open-file', path: args.path, line: args.line },
+    work_tasks: { action: 'tasks', op: args.action || 'show' },
     work_terminal: { action: 'terminal', op: args.action || 'list', tab: args.tab, command: args.command, wait: args.wait, lines: args.lines },
     browser_click: { action: 'click', ref: args.ref, text: args.text, selector: args.selector, nth: args.nth, expect: args.expect },
     browser_fill: { action: 'fill', ref: args.ref, label: args.label, selector: args.selector, nth: args.nth, value: args.value },
     browser_scroll: { action: 'scroll', direction: args.direction, pages: args.pages, ref: args.ref, paneRef: args.paneRef, paneSelector: args.paneSelector },
     browser_tabs: { action: 'tabs', tab: args.action, index: args.index, url: args.url },
-    browser_profiles: { action: 'profiles', op: args.action || 'list', profile: args.profile, url: args.url },
+    browser_profiles: { action: 'profiles', op: args.action || 'list', profile: args.profile, url: args.url, query: args.query, message: args.message, timeout: args.timeout },
     browser_press: { action: 'press', key: args.key, text: args.text, ref: args.ref, label: args.label, selector: args.selector, nth: args.nth },
     browser_wait: { action: 'wait', text: args.text, selector: args.selector, changedFrom: args.changedFrom, timeout: args.timeout },
     browser_console: { action: 'console', errorsOnly: args.errorsOnly, clear: args.clear },
