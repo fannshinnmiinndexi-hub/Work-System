@@ -296,6 +296,8 @@ function createUploads({ call, send, piece = PIECE }) {
       return Promise.all(jobs.map(job => job.finished));
     },
     running: () => running.size,
+    // Resolves once that upload is over and no longer counts as running.
+    whenOver: id => running.get(id)?.finished ?? Promise.resolve(),
   };
 }
 

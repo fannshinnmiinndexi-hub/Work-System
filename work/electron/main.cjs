@@ -762,12 +762,15 @@ const HOST_ONLY = new Set(['accounts', 'accountFor', 'createAccount', 'share', '
 for (const name of ['accounts', 'accountFor', 'history', 'createAccount', 'share', 'stopSharing', 'changePassword',
   'deleteAccount', 'forget', 'login', 'disconnect', 'state', 'settings', 'saveSettings', 'createNetwork', 'joinNetwork', 'leaveNetwork',
   'download', 'cancelDownload', 'showDownload', 'downloadFolder', 'chooseDownloads', 'upload', 'cancelUpload', 'chooseUploads', 'previewUrl', 'browser',
-  'say', 'talk', 'typing', 'control', 'hostView']) {
+  'say', 'talk', 'typing', 'control', 'hostView', 'talkSend', 'talkPaste', 'talkCancel', 'talkChoose', 'talkOpen', 'talkShow', 'talkFolder',
+  'talkChooseFolder', 'talkOpenFolder']) {
   ipcMain.handle('remote:' + name, (e, ...args) => {
     if (remoteOnly && HOST_ONLY.has(name)) throw new Error('This is the Work Remote app: it controls another PC and shares nothing.');
     return remote.method(ownRecord(e), name, args);
   });
 }
+// This window's pointer, for the other PC of its session (src/remote/pointer.js): no answer.
+ipcMain.on('remote:pointer', (e, p) => { const r = ownRecord(e); if (r) remote.pointer(r, p); });
 ipcMain.handle('remote:view', (e, data) => {
   const r = ownRecord(e);
   if (!r || remote.mode(r) !== 'remote') throw new Error('Work Remote is not connected.');

@@ -154,14 +154,15 @@ function createDownloads({ fetch, folder, send, piece = PIECE }) {
 
   return {
     // Starts a download of a host's file; returns { id, name } at once. Progress comes through send.
-    start(record, file) {
+    // name, id: given by a file sent in Work Remote's chat (remote-talk-files.cjs), where file is its id.
+    start(record, file, { name, id = randomUUID() } = {}) {
       if (typeof file !== 'string' || !file) throw new Error('Choose a file to download.');
       if ([...running.values()].filter(job => job.record === record).length >= MAX_RUNNING) {
         throw new Error(`${MAX_RUNNING} downloads are already running. Wait for one to finish.`);
       }
-      const id = randomUUID();
+      if (running.has(id)) throw new Error('That download has already started.');
       let done;
-      const job = { record, controller: new AbortController(), name: safeName(file), finished: new Promise(resolve => { done = resolve; }) };
+      const job = { record, controller: new AbortController(), name: safeName(name ?? file), finished: new Promise(resolve => { done = resolve; }) };
       job.done = done;
       running.set(id, job);
       run(id, job, file);
@@ -182,8 +183,10 @@ function createDownloads({ fetch, folder, send, piece = PIECE }) {
       return Promise.all(jobs.map(job => job.finished));
     },
     saved: id => finished.get(id) || null,
+    // Resolves once that download is over and no longer counts as running.
+    whenOver: id => running.get(id)?.finished ?? Promise.resolve(),
     running: () => running.size,
   };
 }
 
-module.exports = { createDownloads, safeName, reserve, renameSoon, PIECE };
+module.exports = { createDownloads, safeName, reserve, renameSoon, PIECE, MAX_RUNNING };

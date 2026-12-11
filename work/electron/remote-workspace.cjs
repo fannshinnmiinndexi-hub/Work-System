@@ -1,15 +1,17 @@
 
 'use strict';
 
+const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
-const { app, dialog, safeStorage, shell } = require('electron');
+const { app, dialog, nativeImage, safeStorage, shell } = require('electron');
 const { storeRemoteAccounts } = require('./remote-accounts.cjs');
 const { createRemoteService } = require('./remote-service.cjs');
 const { createWorkNetwork } = require('./remote-network.cjs');
 const { createDownloads } = require('./remote-download.cjs');
 const { createUploadHost, createUploads } = require('./remote-upload.cjs');
 const { createPreviews } = require('./remote-preview.cjs');
+const { createTalkFiles, validId: validFileId } = require('./remote-talk-files.cjs');
 const { within, filesWithin, FILE_ARGS, readFits } = require('./confine.cjs');
 const { shownHistory } = require('./terminal-history.cjs');
 
@@ -68,6 +70,15 @@ function createRemoteWorkspace({ routes, workData, sameDir, run, terminals, lock
   function send(record, channel, ...args) {
     if (record && !record.win.isDestroyed()) record.win.webContents.send(channel, ...args);
   }
+  // The other PC asks for control: its card shows in this window, which flashes in the taskbar
+  // while it isn't the one in front (her report: no one saw the question).
+  function asked(record) {
+    send(record, 'remote:control', { type: 'control', ask: true });
+    const { win } = record;
+    if (win.isDestroyed() || win.isFocused() || !win.isVisible()) return;
+    win.flashFrame(true);
+    win.once('focus', () => { if (!win.isDestroyed()) win.flashFrame(false); });
+  }
   function view(record, method, ...args) {
     // Only fixed methods of Work's trusted renderer. Peer data is serialized as values, not source.
     return record.win.webContents.executeJavaScript(
@@ -79,8 +90,26 @@ function createRemoteWorkspace({ routes, workData, sameDir, run, terminals, lock
   const talks = new WeakMap(); // record -> { lines: [{ side: 'host' | 'control', text, at }], typing }
   const talkOf = record => { let t = talks.get(record); if (!t) talks.set(record, t = { lines: [], typing: false }); return t; };
   const talkText = text => (typeof text === 'string' ? text.replace(/\r\n?/g, '\n').trim().slice(0, 2000) : '');
-  const talkLine = (line, side) => line && line.side === side && talkText(line.text) === line.text && line.text &&
-    Number.isFinite(line.at) ? { side, text: line.text, at: line.at } : null;
+  // A pointer position from either side (src/remote/pointer.js): a part of the window and how far
+  // across it; or gone, when it left the window.
+  const cleanPointer = p => {
+    if (!p || typeof p !== 'object') return null;
+    if (p.gone === true) return { gone: true };
+    const key = typeof p.key === 'string' && /^(?:[a-z][a-z-]{0,30}|turn:\d{1,16})$/.test(p.key) ? p.key : null;
+    const n = v => (typeof v === 'number' && Number.isFinite(v) ? Math.max(-1, Math.min(2, Math.round(v * 10000) / 10000)) : null);
+    const fx = n(p.fx), fy = n(p.fy);
+    if (!key || fx === null || fy === null) return null;
+    return { key, fx, fy, ...(p.click === true ? { click: true } : {}) };
+  };
+  const inSession = record => ['remote', 'controlled', 'viewed'].includes(mode(record));
+  // A line from the other PC: words, or a file (its id, name and size; remote-talk-files.cjs).
+  const talkFile = file => (file && validFileId(file.id) && typeof file.name === 'string' && file.name && file.name.length <= 260 &&
+    Number.isSafeInteger(file.size) && file.size >= 0 ? { id: file.id, name: file.name, size: file.size } : null);
+  const talkLine = (line, side) => {
+    if (!line || line.side !== side || !Number.isFinite(line.at)) return null;
+    if (line.file) { const file = talkFile(line.file); return file ? { side, at: line.at, file } : null; }
+    return talkText(line.text) === line.text && line.text ? { side, text: line.text, at: line.at } : null;
+  };
   function heard(record, line) {
     const t = talkOf(record);
     t.lines.push(line);
@@ -100,6 +129,7 @@ function createRemoteWorkspace({ routes, workData, sameDir, run, terminals, lock
       const hosting = m => m === 'controlled' || m === 'viewed';
       if ((state.mode === 'remote' && before !== 'remote') || (hosting(state.mode) && !hosting(before))) { talks.delete(record); controlStarted(record); }
       if (!hosting(state.mode)) views.delete(record);
+      if (!hosting(state.mode) && state.mode !== 'remote') talkFiles.closeAll(record); // the session ended: its files stop
       if (state.mode !== 'controlled' && talks.has(record)) talkOf(record).typing = false;
       if (state.mode === 'viewed' && before === 'controlled') views.set(record, new Set(terminals().remoteHistory(record.win.id).map(([id]) => id)));
       if (state.mode !== 'remote') { previews.forget(record); endPages(record); }
@@ -113,11 +143,19 @@ function createRemoteWorkspace({ routes, workData, sameDir, run, terminals, lock
       send(record, 'remote:state', state);
     },
     onEvent(record, data) {
+      if (data.type === 'pointer') { const value = cleanPointer(data.value); if (value && inSession(record)) send(record, 'remote:pointer', value); return; }
       if (data.type === 'snapshot') send(record, 'remote:snapshot', data.value);
+      else if (data.type === 'control' && data.ask) asked(record);
       else if (data.type === 'control') send(record, 'remote:control', data);
       else if (data.type === 'view' && mode(record) === 'remote' && data.value && typeof data.value === 'object') send(record, 'remote:host-view', data.value);
       else if (RESULTS.has(data.channel) && Array.isArray(data.args)) send(record, data.channel, ...data.args);
-      else if (data.type === 'talk' && mode(record) === 'remote') { const line = talkLine(data.line, 'host'); if (line) heard(record, line); }
+      else if (data.type === 'talk' && mode(record) === 'remote') {
+        const line = talkLine(data.line, 'host');
+        if (!line) return;
+        if (line.file) Object.assign(line.file, { state: 'progress', received: 0 }); // coming: saved here by itself
+        heard(record, line);
+        if (line.file) talkFiles.fetch(record, line.file);
+      }
     },
     // What the PC in control starts from: this window's state and its terminals, each one's output or,
     // once that was cut, its screen here, with the size it was drawn at (terminal-history.cjs).
@@ -132,11 +170,15 @@ function createRemoteWorkspace({ routes, workData, sameDir, run, terminals, lock
       if (name === 'control') return controlAsked(record, args[0]);
       // The host has control: the other PC watches (WATCH), its browser's pictures at the host's size.
       if (mode(record) === 'viewed') {
+        // A view the PC in control sent as it handed control over, before it knew: stale, and dropped.
+        // (Refused, it made that PC end the session: workspace.js flush disconnects on an error.)
+        if (name === 'view') return false;
         if (name === 'browser' && browser && args?.[0] === 'frame') return browser.action(record, view, ['frame', args[1], args[2]]);
-        if (name !== 'talk' && name !== 'job' && !WATCH.has(name)) throw new Error(`${service?.state(record).device || 'The host'} has control now. Ask for it to do this.`);
+        if (name !== 'talk' && name !== 'job' && !name.startsWith('talk:') && !WATCH.has(name)) throw new Error(`${service?.state(record).device || 'The host'} has control now. Ask for it to do this.`);
       }
       if (name === 'view') return view(record, 'apply', { ...args[0], output: terminals().remoteHistory(record.win.id) }, false);
       if (name.startsWith('upload:')) return uploadHost.action(record, name, args);
+      if (name.startsWith('talk:')) return talkFiles.hostAction(record, name, args);
       if (name === 'browser' && browser) return browser.action(record, view, args);
       if (name === 'talk') {
         const text = talkText(args[0]);
@@ -213,7 +255,7 @@ function createRemoteWorkspace({ routes, workData, sameDir, run, terminals, lock
   // The PC in control's side of control (control:give, ask, refuse), on the host.
   function controlAsked(record, what) {
     if (what === 'give' && controlled(record)) return service.setDriver(record, 'host');
-    if (what === 'ask' && mode(record) === 'viewed') { send(record, 'remote:control', { type: 'control', ask: true }); return true; }
+    if (what === 'ask' && mode(record) === 'viewed') { asked(record); return true; }
     if (what === 'refuse' && controlled(record)) { send(record, 'remote:control', { type: 'control', refused: true }); return true; }
     throw new Error('That isn’t possible now.');
   }
@@ -232,6 +274,56 @@ function createRemoteWorkspace({ routes, workData, sameDir, run, terminals, lock
   // them, the host's end writes them inside the shared folder only.
   const uploads = createUploads({ call: (record, name, args) => backend().call(record, name, ...args), send: (record, event) => send(record, 'remote:upload', event) });
   const uploadHost = createUploadHost({ root: record => record.workspace });
+  // Files in the chat between the two PCs, either way (remote-talk-files.cjs). They are saved in the
+  // same folder as downloads: one folder on each PC for what Work Remote brings (Downloads by default).
+  function fileChanged(record, id, patch) {
+    const line = talks.get(record)?.lines.find(l => l.file?.id === id);
+    if (line) Object.assign(line.file, patch);
+    send(record, 'remote:talk-file', { id, ...patch });
+  }
+  // A small picture of an image file, for its line (nativeImage reads PNG, JPEG, GIF, BMP and ICO).
+  const thumbnail = file => {
+    try {
+      if (typeof file !== 'string' || !/\.(png|jpe?g|gif|bmp|ico|webp)$/i.test(file) || fs.statSync(file).size > 20 * 1024 * 1024) return null;
+      const image = nativeImage.createFromPath(file);
+      if (image.isEmpty()) return null;
+      const { width, height } = image.getSize();
+      const scale = Math.min(1, 240 / width, 240 / height);
+      return (scale < 1 ? image.resize({ width: Math.max(1, Math.round(width * scale)), quality: 'good' }) : image).toDataURL();
+    } catch { return null; }
+  };
+  const talkFiles = createTalkFiles({
+    call: (record, name, args) => backend().call(record, name, ...args),
+    tell: (record, line) => service?.event(record, { type: 'talk', line }),
+    heard, changed: fileChanged, folder: () => downloadFolder(), thumbnail,
+    temp: path.join(app.getPath('temp'), 'Work Remote chat'),
+  });
+  // This PC's side in the chat: the host's or the PC in control's.
+  const talkSide = record => {
+    const m = mode(record);
+    if (m === 'controlled' || m === 'viewed') return 'host';
+    if (m === 'remote') return 'control';
+    throw new Error('Work Remote is not connected.');
+  };
+  // This side, if the other PC takes files (a Work before 3.2 doesn't).
+  const filesSide = record => {
+    const side = talkSide(record);
+    if (!service?.supports(record, 'talk-files')) {
+      const other = side === 'host' ? service?.state(record).controller : service?.state(record).session?.host;
+      throw new Error(`${other || 'The other PC'} has an older Work, which can’t take files in the chat. Update it to 3.2 or later.`);
+    }
+    return side;
+  };
+  const talkFileOf = (record, id) => talks.get(record)?.lines.find(l => l.file?.id === id)?.file || null;
+  // Where downloads and received files go, chosen from either side (the pill's menu, the chat's).
+  async function chooseFolder(record) {
+    const choice = await dialog.showOpenDialog(record.win, {
+      title: 'Files from Work Remote go to', defaultPath: downloadFolder(), properties: ['openDirectory', 'createDirectory'],
+    });
+    if (choice.canceled || !choice.filePaths[0]) return null;
+    backend().saveSettings({ downloads: choice.filePaths[0] });
+    return downloadFolder();
+  }
   // Previews of the host's images, video, audio and PDFs (remote-preview.cjs).
   const inControl = record => mode(record) === 'remote' && !record.win.isDestroyed();
   const previews = createPreviews({ fetch: piece, alive: inControl });
@@ -285,14 +377,7 @@ function createRemoteWorkspace({ routes, workData, sameDir, run, terminals, lock
       return !!file;
     },
     downloadFolder: () => downloadFolder(),
-    async chooseDownloads(record) {
-      const choice = await dialog.showOpenDialog(record.win, {
-        title: 'Downloads from Work Remote go to', defaultPath: downloadFolder(), properties: ['openDirectory', 'createDirectory'],
-      });
-      if (choice.canceled || !choice.filePaths[0]) return null;
-      backend().saveSettings({ downloads: choice.filePaths[0] });
-      return downloadFolder();
-    },
+    chooseDownloads: record => chooseFolder(record),
     // file: a path on this PC; folder: one on the host, where it goes.
     upload(record, file, folder) {
       if (mode(record) !== 'remote') throw new Error('Uploads go to a PC you control through Work Remote.');
@@ -359,6 +444,35 @@ function createRemoteWorkspace({ routes, workData, sameDir, run, terminals, lock
     },
     talk: record => talkOf(record).lines,
     typing(record, on) { talkOf(record).typing = !!on && controlled(record); return true; },
+    // Files (remote-talk-files.cjs): this PC's sent into the chat, a pasted picture, one stopped,
+    // one opened or shown in its folder (the copy on this PC), and where received ones go.
+    talkSend: (record, files) => talkFiles.send(record, filesSide(record), files),
+    talkPaste: (record, data, type) => talkFiles.paste(record, filesSide(record), data, type),
+    talkCancel: (record, id) => talkFiles.cancel(record, talkSide(record), id),
+    async talkChoose(record) {
+      const side = talkSide(record);
+      const other = side === 'host' ? service?.state(record).controller : service?.state(record).session?.host;
+      const choice = await dialog.showOpenDialog(record.win, {
+        title: `Send to ${other || 'the other PC'}`, defaultPath: app.getPath('documents'), properties: ['openFile', 'multiSelections'],
+      });
+      return choice.canceled ? [] : choice.filePaths;
+    },
+    async talkOpen(record, id) {
+      const file = talkFileOf(record, id), where = file?.path || file?.local;
+      if (!where || !fs.existsSync(where)) throw new Error('That file isn’t on this PC any more.');
+      const error = await shell.openPath(where);
+      if (error) throw new Error(error);
+      return true;
+    },
+    talkShow(record, id) {
+      const file = talkFileOf(record, id), where = file?.path || file?.local;
+      if (!where || !fs.existsSync(where)) throw new Error('That file isn’t on this PC any more.');
+      shell.showItemInFolder(where);
+      return true;
+    },
+    talkFolder: () => downloadFolder(),
+    talkChooseFolder: record => chooseFolder(record),
+    async talkOpenFolder() { const error = await shell.openPath(downloadFolder()); if (error) throw new Error(error); return true; },
   };
   return {
     mode, controlled, gated, blocksLocal, blocksWindow, viewing,
@@ -394,11 +508,17 @@ function createRemoteWorkspace({ routes, workData, sameDir, run, terminals, lock
       send(record, channel, ...args);
       if (record && RESULTS.has(channel)) service?.event(record, { channel, args });
     },
-    closeRequested(record) { downloads.cancelWindow(record); uploads.cancelWindow(record); service?.endControl(record); service?.disconnect(record); },
+    closeRequested(record) { downloads.cancelWindow(record); uploads.cancelWindow(record); talkFiles.closeAll(record); service?.endControl(record); service?.disconnect(record); },
+    // This side's pointer over its window, to the other PC of the session (src/remote/pointer.js).
+    pointer(record, p) {
+      const value = cleanPointer(p);
+      if (value && record?.remoteEnabled && !record.closing && inSession(record)) service?.pointer(record, value);
+    },
     closeWindow: (record, reason) => {
       downloads.cancelWindow(record);
       uploads.cancelWindow(record);
       uploadHost.closeAll(record);
+      talkFiles.closeAll(record);
       previews.forget(record);
       service?.closeWindow(record, reason);
     },

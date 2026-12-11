@@ -13,6 +13,10 @@ const ERRORS = new Set(['password', 'not-shared', 'in-use', 'unreachable', 'dele
 const timeout = (ms, fn) => { const timer = setTimeout(fn, ms); timer.unref(); return timer; };
 const DIRECT_WAIT = 10000; // how long a direct link may take to open before the session stays on the relay
 const UNAVAILABLE = 'Work Remote connection is unavailable.';
+// What this Work can do in a session beyond 3.1.2, told to the other PC at sign-in, so neither sends
+// the other what it wouldn't take (an older host ended the session at an unknown message).
+const FEATURES = ['pointer', 'talk-files'];
+const features = list => (Array.isArray(list) ? list.filter(f => typeof f === 'string' && f.length <= 40).slice(0, 40) : []);
 // waiting: messages not sent yet. batch: what one frame may carry (sealed, it grows by about a
 // third; the relay takes 8 MB). queued: frames received and not yet handled, or held by the
 // direct link until the switch. Past a limit the session ends rather than use more memory.
@@ -266,6 +270,9 @@ function createRemoteService({ store, routes, onState, snapshot, action, onEvent
     }
   }
   async function handle(peer, data) {
+    // The PC in control's pointer over its window (2026-12-11), drawn on the host's: no answer, and
+    // never an error (one arriving as the session changes is dropped).
+    if (data?.type === 'pointer') { if (peer.ready && authorized(peer)) onEvent(peer.share.record, { type: 'pointer', value: data.value }); return; }
     if (peer.ready && authorized(peer) && (data?.type === 'switch' || data?.type === 'rtc')) {
       if (data.type === 'switch') switchIn(peer);
       else rtcMessage(peer, data.data, 'answer', () => publish(peer.share.record));
@@ -300,12 +307,13 @@ function createRemoteService({ store, routes, onState, snapshot, action, onEvent
       share.peer = peer;
       peer.driver = 'control'; // a session starts with the PC in control in charge (her choice)
       peer.device = typeof data.device === 'string' && data.device.trim() ? data.device.trim().slice(0, 80) : 'Remote PC';
+      peer.features = features(data.features);
       publish(share.record);
       const current = await snapshot(share.record);
       if (!authorized(peer)) return;
       clearTimeout(peer.timer);
       peer.ready = true;
-      await queue(peer, { type: 'login', ok: true, host: device, folder: account.folder, account: account.name,
+      await queue(peer, { type: 'login', ok: true, features: FEATURES, host: device, folder: account.folder, account: account.name,
         proof: keyProof(id).toString('hex'), snapshot: current });
       return;
     }
@@ -411,7 +419,7 @@ function createRemoteService({ store, routes, onState, snapshot, action, onEvent
         if (clients.get(record) !== client) return;
         if (!client.secure) {
           client.secure = hello.accept(JSON.parse(frame));
-          await queue(client, { type: 'login', id: parsed.account, account, password, proof, device });
+          await queue(client, { type: 'login', id: parsed.account, account, password, proof, device, features: FEATURES });
           return;
         }
         for (const message of unpack(client.secure.open(frame))) {
@@ -424,6 +432,7 @@ function createRemoteService({ store, routes, onState, snapshot, action, onEvent
         if (message?.type === 'end') { dropClient(record, client, message.reason); return; }
         if (client.session && message.type === 'switch') { switchIn(client); return; }
         if (client.session && message.type === 'rtc') { rtcMessage(client, message.data, 'offer', changed); return; }
+        if (message?.type === 'pointer') { if (client.session) onEvent(record, { type: 'pointer', value: message.value }); return; }
         // From the host: who has control now, or a question about it (asked, refused).
         if (client.session && message.type === 'control') {
           if (message.driver === 'host' || message.driver === 'control') { client.driver = message.driver; publish(record); }
@@ -440,6 +449,7 @@ function createRemoteService({ store, routes, onState, snapshot, action, onEvent
           // Do not claim history saved if OS-backed storage failed.
           store.remember({ code: code.trim(), ...session, password, proof: message.proof });
           client.session = session;
+          client.features = features(message.features);
           client.driver = 'control';
           publish(record);
           onEvent(record, { type: 'snapshot', value: message.snapshot });
@@ -549,6 +559,24 @@ function createRemoteService({ store, routes, onState, snapshot, action, onEvent
       queue(peer, { type: 'control', driver }).catch(() => detach(peer, 'lost', true));
       publish(record);
       return state(record);
+    },
+    // This side's pointer, to the other PC of the session (either side). Only the newest waits: a
+    // position not sent yet is replaced, so a slow line carries no backlog of them. One lost is nothing.
+    pointer(record, value) {
+      const peer = hosts.get(record)?.peer, client = clients.get(record);
+      const to = peer?.ready && authorized(peer) ? peer : client?.session && !client.ended ? client : null;
+      if (!to?.features?.includes('pointer')) return false;
+      const message = { type: 'pointer', value };
+      const size = Buffer.byteLength(JSON.stringify(message));
+      const waiting = to.waiting.findLast(item => item.message.type === 'pointer');
+      if (waiting) { to.waitingBytes += size - waiting.size; waiting.message = message; waiting.size = size; return true; }
+      queue(to, message).catch(() => {});
+      return true;
+    },
+    // Whether the other PC of this window's session can take something (FEATURES).
+    supports(record, feature) {
+      const peer = hosts.get(record)?.peer, client = clients.get(record);
+      return !!(peer?.ready ? peer.features : client?.session ? client.features : null)?.includes(feature);
     },
     tellControl(record, message) {
       const peer = hosts.get(record)?.peer;

@@ -169,6 +169,19 @@ test('live host gates credentials, accepts one controller, and reconnects with a
     await C.service.call(c, 'edit', 'last draft');
     assert.equal(h.draft, 'last draft');
     assert.equal(await C.service.call(c, 'save'), 1);
+    // 3.2: each side tells the other what it takes; pointers go both ways, the newest kept while one waits.
+    assert.equal(H.service.supports(h, 'pointer') && C.service.supports(c, 'talk-files'), true);
+    assert.equal(H.service.supports(h, 'something-new'), false);
+    for (let i = 1; i <= 5; i++) C.service.pointer(c, { key: 'titlebar', fx: i / 10, fy: 0.5 });
+    H.service.pointer(h, { key: 'window', fx: 0.25, fy: 0.75 });
+    for (let i = 0; i < 100 && !(H.events.some(e => e.type === 'pointer' && e.value.fx === 0.5) && C.events.some(e => e.type === 'pointer')); i++) await delay(20);
+    const seen = H.events.filter(e => e.type === 'pointer').map(e => e.value.fx);
+    assert.equal(seen.at(-1), 0.5, 'The host did not get the newest pointer: ' + seen);
+    assert.ok(seen.length < 5, 'Every pointer went, none replaced: ' + seen);
+    assert.deepEqual(C.events.find(e => e.type === 'pointer'), { type: 'pointer', value: { key: 'window', fx: 0.25, fy: 0.75 } });
+    // A pointer never breaks the session.
+    await C.service.call(c, 'edit', 'last draft');
+    assert.equal(H.service.state(h).mode, 'controlled');
 
     const waitModes = async (host, client) => {
       for (let i = 0; i < 100; i++) {
