@@ -19,6 +19,7 @@ const sha = text => createHash('sha256').update(text).digest('hex');
 test('the uninstall cleanup removes what Work System made, and only that', { skip: process.platform !== 'win32', timeout: 60000 }, async t => {
   const root = fs.mkdtempSync(path.join(fs.realpathSync(tmpdir()), 'work-uninstall-'));
   const key = 'HKCU:\\Software\\MDFX03-WorkUninstallTest-' + randomUUID();
+  const runKey = key + '\\Run', approvedKey = key + '\\StartupApproved', otherRun = key + '\\RunOther';
   const children = [];
   t.after(() => {
     for (const child of children) child.kill();
@@ -63,6 +64,15 @@ test('the uninstall cleanup removes what Work System made, and only that', { ski
   // Notification settings: the three apps', and another app's that stays.
   execFileSync(shell, ['-NoProfile', '-Command', ['local.claude-workspace', 'local.mini-browser', 'local.dreaming', 'other.app']
     .map(id => `New-Item -Path '${key}\\${id}' -Force | Out-Null`).join('; ')]);
+  // Start at sign-in: this installation's value and what Task Manager kept of it; another app's, and another
+  // Work's (elsewhere) under its own key, stay.
+  const reg = (command) => execFileSync(shell, ['-NoProfile', '-Command', command], { encoding: 'utf8' }).trim();
+  const signIn = `"${install}\\Work.exe" --sign-in`;
+  reg(`New-Item -Path '${runKey}' -Force | Out-Null; New-Item -Path '${approvedKey}' -Force | Out-Null; New-Item -Path '${otherRun}' -Force | Out-Null; `
+    + `Set-ItemProperty -LiteralPath '${runKey}' -Name 'MDFX03.Work' -Value '${signIn}'; Set-ItemProperty -LiteralPath '${runKey}' -Name 'Other' -Value 'other.exe'; `
+    + `Set-ItemProperty -LiteralPath '${approvedKey}' -Name 'MDFX03.Work' -Value ([byte[]](3,0,0,0,0,0,0,0,0,0,0,0)); `
+    + `Set-ItemProperty -LiteralPath '${otherRun}' -Name 'MDFX03.Work' -Value '"D:\\Elsewhere\\Work.exe" --sign-in'`);
+  const names = (k) => reg(`(Get-Item -LiteralPath '${k}').Property -join ','`);
   // Two programs called easytier-core.exe (a copy of ping, waiting): this installation's, and another.
   const ping = path.join(process.env.SystemRoot, 'System32', 'PING.EXE');
   const ours = path.join(install, 'resources', 'easytier', 'easytier-core.exe');
@@ -78,7 +88,7 @@ test('the uninstall cleanup removes what Work System made, and only that', { ski
   const run = (...args) => {
     try {
       return { code: 0, out: execFileSync(shell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script,
-        '-InstallDir', install, '-NotificationKey', key, ...args],
+        '-InstallDir', install, '-NotificationKey', key, '-RunKey', runKey, '-ApprovedKey', approvedKey, ...args],
       { encoding: 'utf8', env: { ...process.env, APPDATA: roaming, LOCALAPPDATA: local, USERPROFILE: home } }) };
     } catch (error) { return { code: error.status, out: String(error.stdout) + String(error.stderr) }; }
   };
@@ -96,7 +106,15 @@ test('the uninstall cleanup removes what Work System made, and only that', { ski
   assert.equal(await ended(ourChild), true, "this installation's EasyTier still runs");
   assert.equal(await ended(theirChild), false, 'another EasyTier was stopped');
   for (const name of ['work-suite-updater', 'work-updater', 'mini-browser-updater', 'claude-workspace-updater']) assert.ok(!exists(path.join(local, name)), name);
-  assert.deepEqual(subkeys(), ['other.app']);
+  assert.deepEqual(subkeys().filter(n => !['Run', 'StartupApproved', 'RunOther'].includes(n)), ['other.app']);
+  assert.match(result.out, /Removed the start at sign-in/);
+  assert.equal(names(runKey), 'Other', 'the start at sign-in stayed, or another app\'s went');
+  assert.equal(names(approvedKey), '', 'Task Manager\'s note on it stayed');
+  // Another Work's value is not this installation's.
+  const other = execFileSync(shell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, '-InstallDir', install,
+    '-NotificationKey', key, '-RunKey', otherRun, '-ApprovedKey', approvedKey], { encoding: 'utf8', env: { ...process.env, APPDATA: roaming, LOCALAPPDATA: local, USERPROFILE: home } });
+  assert.doesNotMatch(other, /start at sign-in/);
+  assert.equal(names(otherRun), 'MDFX03.Work');
   assert.ok(exists(path.join(roaming, 'WorkSpace', 'state.json')) && exists(path.join(bin, 'mine-cmd.cmd')) && exists(path.join(modes, 'mine')));
   assert.ok(!exists(path.join(home, '.work-system')), 'empty receipt folders stay');
 

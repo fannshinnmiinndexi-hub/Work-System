@@ -57,3 +57,33 @@ test('keeps valid clipboard PNGs only for their owning terminal', async t => {
   assert.equal(await store.save(item(png)), null);
   assert.equal(await store.saveBytes(png), null);
 });
+
+// Her report, 2026-12-11: a Chat message's 9th image was "Couldn't attach" (8 at most). A terminal's
+// store still keeps 8; Chat's takes as many as it's given room for, by count and by bytes, and a file
+// gone gives its room back.
+test('pasted images: a terminal keeps 8 at once, Chat as many as its limits allow', async t => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { pasteImages } = require('../electron/paste-images.cjs');
+  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'work-paste-test-'));
+  const png = fs.readFileSync(path.join(__dirname, '../build/work-icon-v3.png'));
+  const terminal = pasteImages({ dir });
+  const chat = pasteImages({ dir, files: 20, bytes: png.length * 15 });
+  const short = pasteImages({ dir, lifetime: 150, files: 2 });
+  t.after(() => { terminal.close(); chat.close(); short.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const terminalFiles = [];
+  for (let i = 0; i < 9; i++) terminalFiles.push(await terminal.saveBytes(png));
+  assert.equal(terminalFiles.filter(Boolean).length, 8, 'A terminal keeps 8 at once.');
+  // Saved at once, as a remote PC's could be: 15 fit the bytes, the rest are refused.
+  const chatFiles = await Promise.all(Array.from({ length: 18 }, () => chat.saveBytes(png)));
+  assert.equal(chatFiles.filter(Boolean).length, 15, 'Chat keeps what its bytes allow.');
+  assert.equal(new Set(chatFiles.filter(Boolean)).size, 15);
+  // A file gone after its minute (here 150 ms) gives its room back.
+  assert.ok(await short.saveBytes(png)); assert.ok(await short.saveBytes(png));
+  assert.equal(await short.saveBytes(png), null);
+  await new Promise(resolve => setTimeout(resolve, 400));
+  assert.ok(await short.saveBytes(png), 'No room once the first files were gone.');
+  // Refused ones leave nothing behind: in the folder, only the files kept.
+  assert.equal(fs.readdirSync(dir).length, 8 + 15 + 1);
+});

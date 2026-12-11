@@ -41,6 +41,7 @@
     "memsys/store.py",
     "memsys/suggestions.py",
     "memsys/system.py",
+    "memsys/tasklog.py",
     "memsys/textutil.py",
     "memsys/tokens.py",
     "memsys/usertool.py",
@@ -55,20 +56,24 @@
     "skill/profile/SKILL.md",
     "skill/set-up/SKILL.md",
     "skill/summarize/SKILL.md",
+    "skill/wake-up/SKILL.md",
     "skill/wrap-up/SKILL.md",
     "tests/test_archive_search.py",
     "tests/test_day_boundary.py",
+    "tests/test_day_session_self.py",
     "tests/test_dream_fading.py",
     "tests/test_embedding_cache.py",
     "tests/test_empty_transcript_path.py",
     "tests/test_evaluate_search.py",
     "tests/test_fixes.py",
     "tests/test_fsutil.py",
+    "tests/test_other_agents.py",
     "tests/test_people_and_app.py",
     "tests/test_reach.py",
     "tests/test_rollback_and_loose_ends.py",
     "tests/test_sealing_views.py",
     "tests/test_suggestions.py",
+    "tests/test_task_list.py",
     "tests/test_unwritten_transcripts.py"
   ],
   "vendor": {
@@ -93,5 +98,15 @@
     "vendor/py/tiktoken/py.typed": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "vendor/py/tiktoken/registry.py": "7b941fceffd6c3a76b54a93e7bcf8a37a7181e8d6f1bf6f9420e77821ff5a60d",
     "vendor/tiktoken/fb374d419588a4632f3f557e76b4b70aebbca790": "446a9538cb6c348e3516120d7c08b09f57c36495e2acfffe59a5bf8b0cfb1a2d"
+  },
+  "tasks": {
+    "taskman/__init__.py": "task-manager/taskman/__init__.py",
+    "taskman/checks.py": "task-manager/taskman/checks.py",
+    "taskman/cli.py": "task-manager/taskman/cli.py",
+    "taskman/clock.py": "task-manager/taskman/clock.py",
+    "taskman/note.py": "task-manager/taskman/note.py",
+    "taskman/pipe.py": "task-manager/taskman/pipe.py",
+    "taskman/store.py": "task-manager/taskman/store.py",
+    "bin/tasktool.py": "task-manager/bin/tasktool.py"
   }
 }

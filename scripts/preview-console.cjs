@@ -11,7 +11,13 @@ const preview = require('./preview.cjs');
 // --claude: Work's Chat runs her real Claude Code, on her own ~/.claude settings and conversations
 // (main.cjs previewClaude: it reads them; modes and commands can't be saved). The shortcut passes it.
 const realClaude = process.argv.includes('--claude');
+// --work: Work alone at the start (and on R), not Dreaming.
+const workOnly = process.argv.includes('--work');
 if (realClaude) process.env.WORK_PREVIEW_CLAUDE_MANAGER = '1';
+// The task list starts over with its sample items, timed from now (preview-tasks.cjs, in %TEMP%).
+let tasksNote = '';
+try { require('./preview-tasks.cjs').previewTasks({ fresh: true, workData: path.join(preview.root, '.cache', 'preview-data') }); }
+catch (e) { tasksNote = 'No task list: ' + e.message; }
 
 const logFile = path.join(preview.root, '.cache', 'preview.log');
 fs.mkdirSync(path.dirname(logFile), { recursive: true });
@@ -46,6 +52,7 @@ async function draw() {
   console.log(realClaude
     ? '  Work uses throwaway data, but Chat runs your real Claude Code (~/.claude); Dreaming uses your real memory.\n'
     : '  Work uses throwaway data; Dreaming uses your real memory.\n');
+  console.log('  Tasks (Ctrl+Alt+T): a throwaway list in ' + require('./preview-tasks.cjs').dreaming + (tasksNote ? '\n  ' + tasksNote : '') + '\n');
   console.log('  [W] Open Work        [D] Open Dreaming     [B] Both');
   console.log(`  [M] MiniBrowser        (form practice page: ${preview.PRACTICE})`);
   console.log('  [R] Restart          (after changes in work/electron or dreaming/electron)');
@@ -60,7 +67,7 @@ async function act(what, fn) {
   try { await fn(); note = what + ': done.'; } catch (e) { note = `${what}: ${e.message}`; }
   busy = false; await draw();
 }
-async function both() { await open('work'); await open('dreaming'); }
+async function both() { await open('work'); if (!workOnly) await open('dreaming'); }
 function quit() {
   preview.stopHost();
   servers.forEach(s => s.kill());
@@ -85,4 +92,4 @@ process.stdin.on('keypress', (_s, key = {}) => {
 // Closing the console window: stop what it started.
 for (const signal of ['SIGHUP', 'SIGINT', 'SIGTERM', 'SIGBREAK']) process.on(signal, quit);
 setInterval(() => { if (!busy) draw(); }, 5000);
-act('Opening Work and Dreaming', both);
+act(workOnly ? 'Opening Work' : 'Opening Work and Dreaming', both);

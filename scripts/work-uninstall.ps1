@@ -1,7 +1,7 @@
 # Work System's uninstall cleanup. The uninstaller (scripts/installer.nsh) runs it before it deletes
 # the program files, after the memory system's own cleanup (memory-uninstall.py). It removes what
 # Work System made outside its folder: its EasyTier, the Windows Firewall rules for it, the
-# installer's caches and the apps' notification settings. With -RemoveData it also deletes the
+# installer's caches, the apps' notification settings and its start at sign-in. With -RemoveData it also deletes the
 # apps' data, and the Claude modes and commands made in Work. It never touches memory folders or the
 # user's own files, and it removes a command it wrote only if that file is unchanged.
 # -StopEasyTierOnly is for setup, before it replaces the files of an earlier version.
@@ -11,7 +11,9 @@ param(
   [switch]$RemoveData,
   [switch]$StopEasyTierOnly,
   [ValidateSet('ask', 'skip')][string]$Firewall = 'skip',
-  [string]$NotificationKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings'
+  [string]$NotificationKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings',
+  [string]$RunKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run',
+  [string]$ApprovedKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run'
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 3
@@ -79,6 +81,19 @@ foreach ($id in 'local.claude-workspace', 'local.mini-browser', 'local.dreaming'
   if (Test-Path -LiteralPath $key) {
     try { Remove-Item -LiteralPath $key -Recurse -Force; Write-Output "Removed the notification settings for $id." } catch { Fail "the notification settings for $id" $_ }
   }
+}
+
+# Start at sign-in (work/electron/sign-in.cjs, the installer's tick): this installation's value only, and
+# what Task Manager kept about it.
+$signIn = '"' + $install + '\Work.exe" --sign-in'
+$value = $null
+try { $value = (Get-ItemProperty -LiteralPath $RunKey -Name 'MDFX03.Work' -ErrorAction Stop).'MDFX03.Work' } catch {}
+if ($value -and $value -ieq $signIn) {
+  try {
+    Remove-ItemProperty -LiteralPath $RunKey -Name 'MDFX03.Work'
+    if (Test-Path -LiteralPath $ApprovedKey) { Remove-ItemProperty -LiteralPath $ApprovedKey -Name 'MDFX03.Work' -ErrorAction SilentlyContinue }
+    Write-Output 'Removed the start at sign-in.'
+  } catch { Fail 'the start at sign-in' $_ }
 }
 
 # Firewall rules Windows made when someone allowed this installation's EasyTier. Removing them needs

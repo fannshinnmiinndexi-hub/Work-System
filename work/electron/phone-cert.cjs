@@ -33,7 +33,9 @@ function makeCert(name = 'Work Chat Android') {
   const { privateKey, publicKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
   const subject = seq(set(seq(oid('2.5.4.3'), utf8(name))));
   const now = Date.now();
-  const serial = crypto.randomBytes(16); serial[0] &= 0x7f;
+  // Positive and never starting with a zero byte: DER writes an integer in its fewest bytes, so 00 then
+  // a byte under 80 is "illegal padding" and the certificate won't load (1 in 256 of them did, 2026-12-11).
+  const serial = crypto.randomBytes(16); serial[0] = (serial[0] & 0x7f) | 0x40;
   const tbs = seq(
     tlv(0xa0, int(Buffer.from([2]))), // v3
     int(serial), ECDSA_SHA256, subject,

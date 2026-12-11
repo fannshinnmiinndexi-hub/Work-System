@@ -5,7 +5,7 @@ const on = (ch, cb) => { const f = (_e, ...a) => cb(...a); ipcRenderer.on(ch, f)
 contextBridge.exposeInMainWorld('cw', {
   remote: {
     ...Object.fromEntries(['accounts', 'accountFor', 'history', 'createAccount', 'share', 'stopSharing',
-      'changePassword', 'deleteAccount', 'forget', 'login', 'disconnect', 'state', 'view', 'settings', 'saveSettings',
+      'changePassword', 'deleteAccount', 'forget', 'login', 'disconnect', 'keepWaiting', 'state', 'view', 'settings', 'saveSettings',
       'createNetwork', 'joinNetwork', 'leaveNetwork', 'download', 'cancelDownload', 'showDownload', 'downloadFolder', 'chooseDownloads', 'upload', 'cancelUpload', 'chooseUploads', 'previewUrl', 'browser', 'say', 'talk', 'typing', 'control', 'hostView',
       'talkSend', 'talkPaste', 'talkCancel', 'talkChoose', 'talkOpen', 'talkShow', 'talkFolder', 'talkChooseFolder', 'talkOpenFolder']
       .map(name => [name, (...args) => ipcRenderer.invoke('remote:' + name, ...args)])),
@@ -60,6 +60,8 @@ contextBridge.exposeInMainWorld('cw', {
     chatBusy: (n) => ipcRenderer.send('app:chat-busy', n),
     chatShown: () => ipcRenderer.send('app:chat-shown'), // the conversation asked for is drawn: the window can show
     units: () => ipcRenderer.invoke('app:units'),
+    // Start Work when she signs in to Windows (sign-in.cjs).
+    signIn: () => ipcRenderer.invoke('app:sign-in'), setSignIn: (on) => ipcRenderer.invoke('app:set-sign-in', on === true),
     defaultApps: () => ipcRenderer.invoke('app:default-apps'),
     onUnits: (cb) => on('app:units', cb),
     onOpenFile: (cb) => on('app:open-file', cb),
@@ -112,6 +114,7 @@ contextBridge.exposeInMainWorld('cw', {
   chat: {
     // account: Claude Code's profile, '' (~/.claude) or 'claudee' (~/.claudee).
     list: (account, folder) => ipcRenderer.invoke('chat:list', account, folder),
+    find: (id) => ipcRenderer.invoke('chat:find', id), // a conversation by its ID: { id, folder, account, entry } or null
     read: (id, from, account) => ipcRenderer.invoke('chat:read', id, from, account),
     usage: (account) => ipcRenderer.invoke('chat:usage', account),
     commands: (account) => ipcRenderer.invoke('chat:commands', account), // her skills and commands, her plugins'

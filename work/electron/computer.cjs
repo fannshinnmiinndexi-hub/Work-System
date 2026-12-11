@@ -186,14 +186,14 @@ function createActivity({ appearance, onStop }) {
     if (!rows.size) { popup.hide(); return; }
     // It shows once the page reports its height (computer-control:size).
     popup.webContents.send('computer-control:show', {
-      rows: [...rows].map(([key, row]) => ({ key, agent: row.agent, app: row.app || '', folder: row.folder || '', pointer: !!row.pointer })),
+      rows: [...rows].map(([key, row]) => ({ key, agent: row.agent, app: row.app || '', folder: row.folder || '', pointer: !!row.pointer, verb: row.verb || '' })),
       colors: appearance().colours.work.vars,
     });
     place();
   }
 
   return {
-    set(key, row) { rows.set(key, { ...rows.get(key), ...row }); void render(); },
+    set(key, row) { rows.set(key, { ...rows.get(key), verb: '', ...row }); void render(); }, // a notice's verb only for that notice
     // Only a row still showing: a stop may have removed it meanwhile.
     update(key, patch) { if (rows.has(key)) { rows.set(key, { ...rows.get(key), ...patch }); void render(); } },
     remove(key) { if (rows.delete(key)) void render(); },
@@ -239,10 +239,13 @@ function createComputer({ state, appearance, terminals, workExecutable, inRemote
 
   const enabled = () => state.read().computerUse === true;
   const desktop = () => (helper ||= createHelper(helperExecutable(workExecutable), { onEvent }));
-  // Her settings in Agent tools: programs never shared, beyond Work's own list, and whether
-  // browsers may be approved to use.
+  // Her settings in Agent tools: programs never shared, beyond Work's own list, whether browsers may
+  // be approved to use, and whether every app is approved without the pop-up (her ask, 2026-12-11).
+  // That switch covers browsers too (her choice); never-shared apps, Work's own windows, the pop-up
+  // naming the agent with its Stop, and her mouse and keys stopping it all stay.
   const neverShared = () => policy.ownList(state.read().computerNeverShare);
-  const browsersUsable = () => state.read().computerBrowserUse === true;
+  const approveAll = () => state.read().computerApproveAll === true;
+  const browsersUsable = () => state.read().computerBrowserUse === true || approveAll();
 
   // What agents did, for Agent tools' activity view: the newest 300 entries, in memory only (gone
   // when Work quits). Typed text is never kept, only how many characters.
@@ -420,7 +423,15 @@ function createComputer({ state, appearance, terminals, workExecutable, inRemote
       else if (current && (level === 'look' || current.level === 'use')) result.approved.push(item.app);
       else ask.push({ ...item, warning: policy.warningFor(item.exe, level) });
     }
-    if (ask.length) {
+    if (ask.length && approveAll()) {
+      // Approved without asking; `auto`, so that turning the switch off ends these approvals. The
+      // pop-up says which agent may now look at or use what, for a moment, with its Stop.
+      // `before`: what she had allowed in the pop-up (to look), back when the switch goes off.
+      for (const item of ask) { session.approved.set(item.key, { app: item.app, exe: item.exe, level, auto: true, before: session.approved.get(item.key) }); result.approved.push(item.app); }
+      result.note = 'Approved without asking: the user lets agents see and use any app (Agent tools). Apps they never share and Work\'s own windows stay out.';
+      if (control?.session !== session) activity.set(session.id, { agent: session.agent, folder: session.folder, app: ask.map(item => item.app).join(', '),
+        verb: level === 'use' ? 'may now use' : 'may now look at', pointer: false, until: Date.now() + ACT_SHOWN_MS });
+    } else if (ask.length) {
       const allow = await approvals.ask({ record, agent: session.agent, apps: ask, reason, level });
       const still = enabled() && sessions.get(session.token) === session;
       for (const item of ask) {
@@ -756,10 +767,11 @@ function createComputer({ state, appearance, terminals, workExecutable, inRemote
       helper = null;
       return this.status();
     },
-    // Agent tools: her never-shared list (program files), Work's own list, and whether browsers may
-    // be approved to use.
+    // Agent tools: her never-shared list (program files), Work's own list, whether browsers may be
+    // approved to use (her own setting, which applies while approveAll is off), and approveAll.
     settings() {
-      return { neverShare: neverShared(), builtIn: [...new Set(policy.DENIED.values())], browserUse: browsersUsable() };
+      const s = state.read();
+      return { neverShare: neverShared(), builtIn: [...new Set(policy.DENIED.values())], browserUse: s.computerBrowserUse === true, approveAll: s.computerApproveAll === true };
     },
     setSettings(patch) {
       if (Array.isArray(patch?.neverShare)) {
@@ -771,7 +783,16 @@ function createComputer({ state, appearance, terminals, workExecutable, inRemote
       if (typeof patch?.browserUse === 'boolean') {
         state.write({ computerBrowserUse: patch.browserUse });
         // Back to look-only: browsers approved to use are now only looked at.
-        if (!patch.browserUse) for (const session of sessions.values()) for (const a of session.approved.values()) if (policy.lookOnly(a.exe)) a.level = 'look';
+        if (!patch.browserUse && !approveAll()) for (const session of sessions.values()) for (const a of session.approved.values()) if (policy.lookOnly(a.exe)) a.level = 'look';
+      }
+      if (typeof patch?.approveAll === 'boolean') {
+        state.write({ computerApproveAll: patch.approveAll });
+        // Off again: what it approved ends at once (what she allowed in the pop-up stays), and so does
+        // using a browser unless she lets browsers be used.
+        if (!patch.approveAll) {
+          for (const session of sessions.values()) for (const [key, a] of session.approved) if (a.auto) a.before ? session.approved.set(key, a.before) : session.approved.delete(key);
+          if (!browsersUsable()) for (const session of sessions.values()) for (const a of session.approved.values()) if (policy.lookOnly(a.exe)) a.level = 'look';
+        }
       }
       return this.settings();
     },

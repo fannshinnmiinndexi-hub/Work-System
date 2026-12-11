@@ -34,7 +34,10 @@
       const title = document.createElement('p');
       const agent = document.createElement('strong');
       agent.textContent = row.agent.charAt(0).toUpperCase() + row.agent.slice(1);
-      title.append(agent, row.pointer ? ' is using the mouse and keyboard' : ' is working', ...(row.app ? [' in ', Object.assign(document.createElement('strong'), { textContent: row.app })] : []));
+      const app = row.app ? Object.assign(document.createElement('strong'), { textContent: row.app }) : null;
+      // verb: apps approved without asking (Approve every app), "may now look at" or "may now use".
+      if (row.verb && app) title.append(agent, ` ${row.verb} `, app);
+      else title.append(agent, row.pointer ? ' is using the mouse and keyboard' : ' is working', ...(app ? [' in ', app] : []));
       const where = document.createElement('p');
       where.className = 'where';
       where.textContent = row.folder ? `From a Work terminal in ${row.folder}` : 'From a Work terminal';

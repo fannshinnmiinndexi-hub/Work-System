@@ -310,6 +310,7 @@ body.dark .sel-bar { box-shadow: 0 8px 24px #00000059; }
 .at-link:hover { color: var(--fg); }
 .at-section { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 10px; }
 .at-switch-row { display: flex; align-items: center; justify-content: space-between; }
+.at-switch-row.at-sub { margin-top: 10px; } /* Approve every app, under Computer use */
 .at-switch { position: relative; width: 36px; height: 20px; border: 0; border-radius: 10px; background: var(--line); cursor: pointer; padding: 0; flex: none; }
 .at-switch i { position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--surface); transition: left 0.15s; }
 .at-switch.on { background: var(--accent); }

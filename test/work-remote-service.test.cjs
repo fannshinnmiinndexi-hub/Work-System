@@ -214,3 +214,72 @@ test('live host gates credentials, accepts one controller, and reconnects with a
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+// Her ask (2026-12-11): an answer over 15 s late doesn't end the session; the PC in control asks to stop or
+// wait, and waiting, checks every few minutes (here 0.2 s and 0.4 s): something heard, it waits on; nothing, it asks again.
+test('a late answer asks to stop or wait, and waiting, asks again only when nothing was heard', { timeout: 20000 }, async () => {
+  const relay = createRelay({ poll: 100, lease: 2000 });
+  relay.server.listen(0, '127.0.0.1');
+  await once(relay.server, 'listening');
+  const endpoint = 'http://127.0.0.1:' + relay.server.address().port;
+  const root = mkdtempSync(path.join(realpathSync(tmpdir()), 'work-remote-service-'));
+  const same = (a, b) => !!a && a === b;
+  const safe = { isEncryptionAvailable: () => true, encryptString: s => Buffer.from(s), decryptString: b => b.toString() };
+  const states = [];
+  const make = (device, extra = {}) => {
+    const dir = path.join(root, device);
+    mkdirSync(dir);
+    const routes = createRemoteRoutes(same);
+    const record = { workspace: device };
+    const service = createRemoteService({
+      store: storeRemoteAccounts(dir, safe, same), routes, endpoint, device, snapshot: () => ({}),
+      onState: (_r, state) => { if (device === 'client') states.push(state); },
+      action: (_r, name, args) => (name === 'slow' ? delay(args[0]).then(() => 'done') : 'quick'),
+      onEvent() {}, ...extra,
+    });
+    routes.enable(record);
+    return { service, record };
+  };
+  const H = make('host'), C = make('client', { answerWait: 200, recheckWait: 400 });
+  const h = H.record, c = C.record;
+  const until = async (what, ok) => {
+    for (let i = 0; i < 200; i++) { if (ok()) return; await delay(10); }
+    assert.fail(what + ': ' + JSON.stringify(C.service.state(c)));
+  };
+  try {
+    const account = await H.service.createAccount(h, { name: 'workspace', password: 'fixture password' });
+    const { code } = await H.service.share(h, account.id);
+    assert.equal((await C.service.login(c, { code, account: 'workspace', password: 'fixture password' })).ok, true);
+    assert.equal(C.service.state(c).stalled, null);
+
+    // Late: asked, not dropped. She waits; the answer comes; the question goes and the session stays.
+    const slow = C.service.call(c, 'slow', 700);
+    await until('not asked', () => C.service.state(c).stalled?.asking === true);
+    assert.deepEqual(C.service.state(c).stalled, { asking: true, after: 0.2, recheck: 0 });
+    assert.equal(C.service.state(c).mode, 'remote');
+    assert.equal(C.service.keepWaiting(c).stalled.asking, false);
+    assert.equal(await slow, 'done');
+    assert.equal(C.service.state(c).stalled, null);
+    assert.equal(states.at(-1).stalled, null, 'The window was not told the answer came');
+    assert.equal(await C.service.call(c, 'quick'), 'quick');
+
+    // Late, and the host says nothing more: after the check it asks again. Stop ends the session.
+    const silent = C.service.call(c, 'slow', 5000);
+    await until('not asked', () => C.service.state(c).stalled?.asking === true);
+    C.service.keepWaiting(c);
+    assert.equal(C.service.state(c).stalled.asking, false);
+    // While the host still sends (its terminals, say), the line is alive: two checks pass without asking.
+    for (let i = 0; i < 9; i++) { H.service.event(h, { channel: 'tick', args: [i] }); await delay(100); }
+    assert.equal(C.service.state(c).stalled.asking, false, 'Asked again though the host was heard');
+    await until('not asked again', () => C.service.state(c).stalled?.asking === true);
+    C.service.disconnect(c);
+    await assert.rejects(silent, /disconnected/);
+    assert.equal(C.service.state(c).mode, 'local');
+    assert.equal(C.service.state(c).stalled, null);
+  } finally {
+    await Promise.all([H.service.shutdown(), C.service.shutdown()]);
+    await relay.close();
+    if (realpathSync(root) !== root || !path.basename(root).startsWith('work-remote-service-')) throw new Error('Fixture path changed');
+    rmSync(root, { recursive: true, force: true });
+  }
+});

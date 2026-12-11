@@ -43,6 +43,20 @@ test('the certificate: this PC’s own, made here, as the app reads it', () => {
   assert.equal(c.fp, crypto.createHash('sha256').update(x.raw).digest('base64url'));
 });
 
+// Its serial from random bytes starting 00 05 (1 in 256 did): written 00 05 … it was "illegal padding" and
+// the certificate didn't load. Now it loads, its serial positive, whatever the bytes.
+test('the certificate loads whatever its random serial starts with', () => {
+  const real = crypto.randomBytes;
+  for (const first of [0x00, 0x80, 0xff]) {
+    crypto.randomBytes = (n) => { const b = real(n); if (n === 16) { b[0] = first; b[1] = 5; } return b; };
+    let c;
+    try { c = makeCert(); } finally { crypto.randomBytes = real; }
+    const x = new crypto.X509Certificate(c.cert);
+    assert.ok(x.verify(x.publicKey), 'starting ' + first);
+    assert.ok(!/^0/.test(x.serialNumber) && /^[4-7]/.test(x.serialNumber), x.serialNumber);
+  }
+});
+
 test('plain http: the download page, the app and what this PC is, with the code; nothing of Chat', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'phone-'));
   const apk = path.join(dir, 'Work-Chat-9.9.9.apk');

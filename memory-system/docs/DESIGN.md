@@ -17,13 +17,14 @@ A long-term memory for one person, kept by AI agents across all their sessions. 
 
 - **Session records:** every session's conversation, written by a parser from the agent's transcript. The user's lines and the agent's replies are kept word for word, with one line per tool call. They are never edited by hand.
 - **Session summaries:** written when the user says "/summarize": in a session, its own summary; in a session opened for it, the day's sessions', from each session's record, plus copies of the memories each session recalled. A later summary of the same session goes on from where the last one stopped. A summary is the store of written memory: its blocks are already in the form memory uses. The user decides when to summarize; the summarizing session decides what in each record is worth keeping, and may skip a session that holds nothing. What isn't summarized never enters memory, though it stays in the record.
-- **The day's session:** a session the user opens to summarize the day's sessions, or to wrap up: import the summaries by running the update as the memory session. The two steps can be separate sessions with different models. A day's session is never memory itself: its own record is never summarized.
+- **The day's session:** a session the user opens to summarize the day's sessions, or to wrap up: import the summaries by running the update as the memory session. The two steps can be separate sessions with different models. No other session summarizes a day's session, and it is on no list. The user sometimes corrects memory there, so it may summarize itself (`mem summary … --self`), keeping only what the user said or decided in it, never the summarizing and wrapping up or what came from other records; an update takes that summary in like any other. Its recalls are never kept. Without its own summary, it stays out of memory.
 - **A day** runs until 5:00 AM: the hours after midnight belong to the day before (`textutil.DAY_START_HOUR`). Every date the system gives, to sessions, blocks, updates and dreams, follows it.
 - **Memory:** seven levels of blocks, from the one every session reads first down to the archive.
 - **The user's tool:** a program the user runs on their own to search every level, read the log, correct blocks, seal them and roll the memory back. Agents don't use it.
 - **Fixes:** a session that finds something wrong in a block already in memory never changes it; it suggests a fix (a correction, taking a block out to be placed again, or undoing the last update). The program checks it as if it were made. Only the user approves one, in their tool, and then it is the user's change, checked again against memory as it is then.
 - **The doctor:** a check anyone can run, and "wrap up" runs, that names what has gone wrong: a broken log, a refused update, sessions that can't be read, loose ends, an install out of date, failing tests. It only reads.
 - **Dreams:** made from memory when the user says "have a good dream", for fun. A dream is never memory and never changes it. DREAMING.md is its design.
+- **Waking up:** when the user says "wake me up" (caught in a loop: drifting, anxious, scattered), the agent talks with them openly and brings back what their memory holds, in their own words, to wake the clear part of them. It gives no answers, prescribes no step and never writes to memory; recalls are logged as usual. `wake-up.md` beside the memory, if the user keeps one, holds their rules for it.
 - **Milestones:** the turning points on the threads of the user's life, each built from memory blocks; read only when the user asks. "Wrap up" suggests them, and one goes in only when the user agrees. They read memory and never change it. MILESTONES.md is their design.
 - **The profile:** the user's portrait in their own account, area by area, for the user to read; made only when they ask. It is not memory and the memory never reads it. A session reads it only when the user asks for a reading. The day's session suggests additions from the day's new blocks; a line goes in only when the user agrees or asks.
 - **People:** the user's own files about the people in their life, beside the profile, drawn as a net by closeness and type. Like the profile, they are not memory and the memory never reads them; agents only suggest, and each person's blocks come from the memory's People tags.
@@ -108,7 +109,7 @@ Tags are always in English, whatever language the block is in, so a block in Chi
 
 A summary has a header (the date, the session, who wrote it, and how far into the record it reads), followed by blocks.
 
-- **Written once,** at the end of the day by the day's session, or earlier by the session itself. The day's session wasn't in the conversation, so it writes only what the record shows was meant.
+- **Written once,** at the end of the day by the day's session, or earlier by the session itself. The day's session is summarized only by itself. The day's session wasn't in the conversation, so it writes only what the record shows was meant.
 - **One block per thing worth keeping,** with its kind and tags, the user's words in quotes, and an agent's words only with the agent named.
 - **Extended by a later summary** of the same session, from where the last one stopped.
 - **Recalled memories:** when a session uses a memory from levels 2 to 7, it copies the block by its ID into its summary, marked `Recalled`. Like everything else, a recall is kept only if the session is summarized.
@@ -136,6 +137,8 @@ Nothing is scheduled. When the user says "wrap up" (or "wrap up the day"), the s
 - what level 1 holds now, with anything it drops going to level 2;
 - what moves from level 2 to 3, and from 3 to 4, when a level is over its size: what is least alive goes first, and closed blocks go before open ones;
 - what has closed on levels 1 to 3: a fact or person replaced, a plan done or dropped, a question settled.
+
+**The task list** (in the memory folder's `tasks/`, beside the store) is not memory, and the update never changes it. It reads it for two things. A plan whose item on the list was closed, done or dropped, since the last update is shown to the memory session, which closes the plan the same way, citing the list's entry (`tasks [n12]`) instead of a record; if it isn't sure the user wants the plan closed, it leaves it open with a loose end. That close is the only thing in memory that may cite the list. After the update, the new open plans on levels 1 to 3 that no item links to are given back, and "wrap up" suggests an item for each on the list, which the user accepts or declines there.
 
 A problem the plan can't fix, such as a current fact that new events contradict with no new fact to replace it, is written as a **loose end**. It stays open, shown to every later update, until a plan resolves it with a reason. Loose ends are kept in the log with the updates, not in memory.
 
@@ -284,7 +287,7 @@ Word order contributes no extra evidence to formula 11. Blocks sharing cue words
 
 - level sizes; nothing deleted; moves only one level down, except a recalled original going to level 7;
 - every quote, marked 「…」, word for word in a line the block cites, and a quote from an agent's line only with the agent named;
-- every citation exists; a fact or person cites one of the user's lines; every name under People has a person block; a summary cites only its own record, apart from recalled copies;
+- every citation exists; a fact or person cites one of the user's lines; the task list's log is cited only to close a plan as done or dropped, by the entry that closed the plan's own item, the same way, and still standing; every name under People has a person block; a summary cites only its own record, apart from recalled copies;
 - every block has one ID, one kind and a source line; no two blocks share an ID, except a recalled copy and its older copies;
 - kinds, statuses and tags are valid; Replaces and Settles links come in pairs; links of every kind are made only to blocks on levels 1 to 3; nothing on levels 4 to 7 is open or current;
 - a block taken from a summary is unchanged; afterwards its text changes only by a correction that cites the user's request or comes from the user's tool, and otherwise only Status, Replaced by, Settled by and Public change; Public changes only with a line where the user asks;

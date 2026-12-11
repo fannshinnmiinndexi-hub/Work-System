@@ -44,7 +44,7 @@ Keeping the day is two steps, so each can go to the model you choose:
 
 When the update finds something it can't fix, such as a fact that newer events say is out of date with nothing yet saying what is true now, it writes it down as a **loose end**. A loose end stays open, and every later update sees it, until one fixes it. "Wrap up" tells you the loose ends still open, and runs the doctor (below) to tell you of any other problem.
 
-Sessions opened for these steps never become memory.
+Sessions opened for these steps stay out of memory, with one exception. If you correct something there ("no, I graduate in 2028") or tell it something new, it summarizes itself before the update, keeping only what you said, and the update takes it in. Say something after the update and it goes in when you say "/summarize" and "wrap up" again in that session. No other session summarizes it.
 
 Only sessions opened in this project come in by themselves. To keep others too, name the folder: **"summarize the sessions in .sandbox today"**. Sessions there that another memory serves are left to it.
 
@@ -91,6 +91,13 @@ The agent's own diary about your days together: `diary/` in this folder, one ent
 - **Writing:** the agent takes the day from the 5:00 AM rule and writes from that day's summaries, so it works best after "/summarize". Asking twice on the same day adds to that day's entry.
 - **Reading:** in the app, the Diary page shows the README first, then the entries, newest first. They're Markdown files, so any editor works too.
 - **Sharing:** like the profile, the diary never goes into a copy of the system you share.
+
+## Waking up
+
+When you're caught in a loop (drifting, anxious, scattered), say **"wake me up"**. The agent talks with you openly about what's happening and what's pulling at you, and brings back what your memory holds: what you said you want, what you fight for, what you've already done, what you realized before, in your own words and with the real dates. It asks open questions and leaves the thinking and the choice to you. It doesn't tell you what to do next, doesn't lecture, and writes nothing to memory; the session is summarized as usual. It ends when you feel awake, whatever you decide.
+
+- **What's yours:** if you keep a `wake-up.md` in this folder, the agent reads it first. Put your rules for how it should talk to you there; where they differ from the skill, yours win.
+- **Sharing:** like the diary, it never goes into a copy of the system you share.
 
 ## Your milestones
 

@@ -250,3 +250,36 @@ For Work System 3.0, which other people install: this history, which tells the o
 ## 2026-12-10: Other agents' messages aren't the user's (version 0.6.16)
 
 Fangxin saw a deep research's subagent reports in Work Chat as messages she had sent. The records had the same gap: a turn Claude Code marks as another agent's (`origin.kind` "peer" or "coordinator") was kept as the user's, and so were the tags such messages come in (`agent-message`, `cross-session-message`, `teammate-message`, `channel`). Those turns are now skipped and the tags dropped, with three more harness tags (`tools-used-before-summary`, `previous-conversation`, `fork-boilerplate`). The agent's next reply still says what it took from them. Tests: `tests/test_other_agents.py`.
+
+## 2026-12-11 — The task list beside the memory
+
+Fangxin wanted one list of what is to be done (open loops, scheduled tasks, habits, interval reminders) that agents keep their part of as they work: `task-manager/DESIGN.md` in the Work repository. Its code is `taskman` there, installed beside `memsys/` in each `.dreaming` with `bin/tasktool.py` (the pipe Work's window and clock talk to); the list itself is `tasks/log.jsonl`, private like the profile.
+
+- It is not memory: it never writes the memory log. Every change in its own log says who made it (the user, or the agent and its session).
+- `mem task` (list, show, add, change, tick, close, reopen, log) runs before the memory loads (`bin/mem.py`). It acts as the agent that runs it; `--suggest` leaves the change for her to accept. Only she gives a run permissions ahead.
+- The start note gets the agents' items and anything overdue after the memory's lines, at most ten (`memsys/cli_agent.py start_note`), once the list exists.
+
+## 2026-12-11 — The update reads the task list
+
+The later part of `task-manager/DESIGN.md` ("Where items come from", "Closing, and memory"), in `memsys/tasklog.py`. The update never writes the list; the memory log never gets a line from it except this one kind of cite.
+
+- **A closed item closes its plan.** The update's input gets a part "The task list": items closed (done, dropped, or a suggested close she accepted) since the last applied update, each linked to an open plan on levels 1 to 3 or waiting to be placed, with the entry to cite. The memory session closes the plan the same way, `"cite": "tasks [n12]"`; when it isn't sure she wants it closed, it leaves a loose end with that entry instead.
+- **The checker:** a task cite is taken only in `close`, only for a plan, as done or dropped, and only if the entry is the close the item is in now (not reopened, not closed again later), the item links to that block, and the states match. Corrections and Public still need her own line. The doctor refuses a task cite on any other change. Without a list beside the memory, a task cite is refused.
+- **Wrap-up suggests items.** Once the list is begun, an applied update's result has `new_open_plans`: today's new open plans on levels 1 to 3 that no item or waiting suggestion links to. The wrap-up skill suggests one item for each (`mem task add … --block <ID> --suggest`); each waits in Work's task window for her to accept or decline.
+- Tests: `tests/test_task_list.py`, on a throwaway store and list.
+
+## 2026-12-11 — Wake up (version 0.6.17)
+
+A new skill, `skill/wake-up`, for when the user says "wake me up": they are caught in a loop (drifting, anxious, scattered) and want the rational, clear part of themselves woken, from themselves. The agent listens, talks openly, and brings back what their memory holds (what they want, what they fight for, what they have done, what they realized before) in their own words with real dates, logging recalls as usual. It asks open questions; it never prescribes a next step, lectures, invents quotes or writes to memory.
+
+- Modelled on the diary: one general skill for every user, and an optional `wake-up.md` beside the memory with the user's own rules, read first and winning where it differs. One file, not a folder: unlike the diary, there is nothing else to keep. Like the diary, it is private: never in a shared copy, never replaced by setup (`dreaming/electron/memory-setup.cjs`).
+- `install.py` copies it with the other skills; the start note says "wake me up" uses it (`memsys/cli_agent.py`); it is in Work's memory payload (`scripts/memory-payload.json`).
+
+## 2026-12-11 — The day's session summarizes itself (version 0.6.17)
+
+Fangxin often corrects memory in the session that wraps up the day, and those corrections were lost: a day's session was never summarized. Now it may summarize itself, and only itself.
+
+- `mem summary prepare|commit --session <ME> --self` (`memsys/wrapup.py`). Without `--self` a day's session is refused as before, and it is still on no list (`day.open_sessions`), so no other session is pointed at it. `prepare` tells it to keep only what the user said or decided there: corrections and new things about her life, not the summarizing and wrapping up, nor what came from other records or memory.
+- The update takes that summary in like any other; one written after `mem night prepare` waits for the next update, which can be a second "wrap up" in the same session. Its recalls are still refused, and it is still never skipped.
+- The wrap-up skill summarizes the session first when it already holds her corrections; the summarize skill knows "/summarize" in a day's session means itself.
+- Tests: `tests/test_day_session_self.py`.

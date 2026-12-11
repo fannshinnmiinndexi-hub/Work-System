@@ -17,7 +17,8 @@ class TabRestore {
   save(id, controllers, focused) {
     const urls = [], states = []; let active = 0;
     for (const controller of controllers) for (const tab of controller.tabs.items) {
-      if (!isWebUrl(tab.url)) continue;
+      // Tabs opened for Work's tools (browser_profiles) aren't part of her session.
+      if (!isWebUrl(tab.url) || tab.agentOpened) continue;
       if (controller === focused && tab.id === controller.tabs.activeId) active = urls.length;
       urls.push(tab.url);
       states.push({ pinned: !!tab.pinned, muted: tab.content.isAudioMuted() });

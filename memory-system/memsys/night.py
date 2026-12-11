@@ -15,7 +15,7 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import config
+from . import config, tasklog
 from .blocks import Block, BlockError, parse_block, parse_source
 from .checks import (CLOSED, OPEN, STATUSES, AREA_RE, Report, audit, check_citations, check_tags, cited_entries,
                      correction_errors, is_open)
@@ -120,6 +120,7 @@ def build_input(store: Store, st: State, night: str, pend: list[Pending], refusa
         tag = f"recalled copy, original now on level {st.level_of(p.id)}" if p.recalled else f"new, from {p.session}"
         out.append(_meta(store, st, None, bid=p.id, obj=p.obj)[:-1] + f" · {tag}]")
         out.append(store.text(p.obj) + "\n")
+    out += _task_closes(store, st, pend)
     out.append("\n## Loose ends still open\n")
     if st.loose_ends:
         out.append("Problems earlier updates named, open until a plan resolves them (`resolved`, with the reason).\n")
@@ -148,6 +149,40 @@ def build_input(store: Store, st: State, night: str, pend: list[Pending], refusa
             out.append("\nYour last plan:\n\n```json\n" + json.dumps(last_plan, ensure_ascii=False, indent=1) + "\n```")
         out.append("\nWrite the whole plan again, fixed.")
     return "\n".join(out)
+
+
+def _last_update_time(store: Store) -> str | None:
+    for e in reversed(in_force(store.log.entries())):
+        if e.get("op") == "night" and e.get("status") == "applied":
+            return e.get("ts")
+    return None
+
+
+def _task_closes(store: Store, st: State, pend: list[Pending]) -> list[str]:
+    """The task list's items closed since the last update that link to an open plan (tasklog.closes)."""
+    waiting = {}
+    for p in pend:
+        try:
+            waiting[p.id] = store.block(p.obj)
+        except (SealedError, StoreError, BlockError):
+            pass
+    try:
+        found = tasklog.closes(store, st, _last_update_time(store), waiting)
+    except Exception as ex:  # the list never stops an update
+        return [f"\n## The task list\n\nThe task list could not be read ({ex}); no plan closes from it today."]
+    if not found:
+        return []
+    out = ["\n## The task list\n",
+           "Items on the user's task list closed since the last update, each linked to an open plan. Close "
+           "the plan the same way (done or dropped), citing the list's entry instead of a record: "
+           '`{"id": "<plan>", "status": "done", "reason": "its task-list item was done", "cite": "tasks [n12]"}`. '
+           "If you aren't sure the user wants the plan closed (an item dropped from the list may still be a plan "
+           "in their life), don't close it: add a loose end about the plan saying why, with the entry to cite. "
+           "The entry stays citable at a later update, once they say.\n"]
+    for c in found:
+        out.append(f"- {c['cite']}, {c['at'][:16].replace('T', ' ')}: “{c['what']}” ({c['item']}) closed as "
+                   f"{c['state']} by {c['by']}. Its plan: {c['block']} {c['title']} ({c['level']}).")
+    return out
 
 
 def last_notes(store: Store) -> tuple[str, str] | None:
@@ -429,7 +464,12 @@ def apply_plan(b: Builder, plan: dict, pend: list[Pending]) -> None:
                               for pair, entry in zip(parse_source(c["cite"]), evidence)):
                 b.err(f"close: reactivating {bid} requires new user evidence confirming it still applies")
                 continue
-        if c.get("cite"):
+        if tasklog.is_cite(c.get("cite")):
+            why = tasklog.check_close(store, bid, status, c["cite"])
+            if why:
+                b.err(f"close: {bid} cites the task list, but {why}")
+                continue
+        elif c.get("cite"):
             _, why = cited_entries(store.records, c["cite"])
             if why:
                 b.err(f"close: {bid} cites {c['cite']}: {why}")
@@ -793,6 +833,12 @@ def run_night(store: Store, night: str | None = None, *, dry_run: bool | None = 
         store.commit(builder.entries + [night_entry])
         rep = audit(store)
         result["audit"] = rep.errors
+        if tasklog.has_list(store):  # the wrap-up suggests an item for each new open plan (tasklog.unlinked)
+            try:
+                result["new_open_plans"] = tasklog.unlinked(store, store.state(),
+                                                            [p.id for p in pend if not p.recalled])
+            except Exception as ex:
+                result.setdefault("notices", []).append(f"the task list could not be read: {ex}")
         if not rep.ok:
             store.commit([{"op": "note", "actor": "program", "about": "audit after night",
                            "errors": rep.errors[:50]}])

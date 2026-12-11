@@ -6,8 +6,8 @@ const path = require('path');
 const os = require('os');
 const { createHash } = require('crypto');
 const [action, arg, value, third] = process.argv.slice(2);
-const USAGE = 'Run in the Work terminal: node "$env:WORKSPACE_BROWSER_CLI" inspect [offset] [elementOffset] | screenshot [file.png] [pane] | click <target> [expected text] | fill <target> <value> | scroll [down|up|top|bottom|left|right|<ref>] [pages] [pane] | navigate <URL|back|forward> [expected text] | press <key> [target] | type <text> [target] | wait <text=…|selector> [seconds] [previous value] | tabs [list|new [URL]|select <n>|close <n>] | console [errors] [clear]\n<target> is a ref number from inspect, text=<visible text>, or a CSS selector. A pane is a scrollPanes ref or a CSS selector.';
-if (!process.env.WORKSPACE_BROWSER_TOKEN || !['inspect', 'screenshot', 'click', 'fill', 'scroll', 'navigate', 'press', 'type', 'wait', 'tabs', 'console', 'open-panel', 'servers', 'start-server'].includes(action)) {
+const USAGE = 'Run in the Work terminal: node "$env:WORKSPACE_BROWSER_CLI" inspect [offset] [elementOffset] | screenshot [file.png] [pane] | click <target> [expected text] | fill <target> <value> | scroll [down|up|top|bottom|left|right|<ref>] [pages] [pane] | navigate <URL|back|forward> [expected text] | press <key> [target] | type <text> [target] | wait <text=…|selector> [seconds] [previous value] | tabs [list|new [URL]|select <n>|close <n>] | profiles [list|open <URL> [profile]] | console [errors] [clear]\n<target> is a ref number from inspect, text=<visible text>, or a CSS selector. A pane is a scrollPanes ref or a CSS selector.';
+if (!process.env.WORKSPACE_BROWSER_TOKEN || !['inspect', 'screenshot', 'click', 'fill', 'scroll', 'navigate', 'press', 'type', 'wait', 'tabs', 'profiles', 'console', 'open-panel', 'servers', 'start-server'].includes(action)) {
   console.error(USAGE + '\nOther commands: open-panel | servers | start-server <name>');
   process.exit(1);
 }
@@ -30,6 +30,7 @@ const call = {
   // text=<text> or a CSS selector, as for click.
   wait: () => ['browser_wait', { ...((arg || '').startsWith('text=') ? { text: arg.slice(5) } : { selector: arg }), timeout: Number(value) || undefined, changedFrom: third }],
   tabs: () => ['browser_tabs', arg === 'new' ? { action: 'new', url: value } : arg === 'select' || arg === 'close' ? { action: arg, index: Number(value) } : { action: 'list' }],
+  profiles: () => ['browser_profiles', arg === 'open' ? { action: 'open', url: value, profile: third } : { action: 'list' }],
   console: () => ['browser_console', { errorsOnly: [arg, value].includes('errors'), clear: [arg, value].includes('clear') }],
 }[action]();
 

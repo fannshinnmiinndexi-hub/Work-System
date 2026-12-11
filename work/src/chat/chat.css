@@ -473,12 +473,14 @@ details[open] > summary > .chat-tool-err { display: none; }
 .chat-chip-badge { flex: none; height: 20px; padding: 0 7px; border-radius: 6px; background: var(--c-badge); color: var(--c-muted); font-size: 11.5px; line-height: 20px; }
 button.chat-chip-badge { border: 0; font-family: inherit; cursor: pointer; }
 button.chat-chip-badge:hover { color: var(--c-fg); }
-/* The quote and her reply, whole (showQuote). */
+/* The quote and her reply, whole, the reply hers to change (showQuote). */
 .chat-quote-view { width: min(560px, 92vw); max-height: 80vh; display: flex; flex-direction: column; border: 1px solid var(--c-pop-line); border-radius: 14px; background: var(--c-pop); box-shadow: 0 20px 60px #00000055; color: var(--c-fg); }
 .chat-quote-view-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 14px 6px 20px; font-size: 16px; font-weight: 600; }
 .chat-quote-view-body { overflow: auto; padding: 6px 20px 20px; font-size: 14.5px; line-height: 1.55; }
 .chat-quote-view-quote { padding-left: 12px; border-left: 3px solid var(--c-soft-line); color: var(--c-muted); white-space: pre-wrap; overflow-wrap: anywhere; }
-.chat-quote-view-reply { margin-top: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-quote-view-reply { display: block; box-sizing: border-box; width: 100%; min-height: 38px; margin-top: 14px; padding: 8px 10px; border: 1px solid var(--c-soft-line); border-radius: 9px; outline: 0; background: transparent; color: var(--c-fg); font: inherit; line-height: 1.55; resize: none; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-quote-view-reply:focus { border-color: var(--c-composer-focus); }
+.chat-quote-view-reply::placeholder { color: var(--c-placeholder); }
 .chat-composer:focus-within, .chat-home-box:focus-within { border-color: var(--c-composer-focus); }
 /* The session's /color (chat.js paintColor), on the box's edge as on Claude Code's prompt bar. */
 .chat-composer[data-color], .chat-composer[data-color]:focus-within { border-color: var(--session-color); }
@@ -621,7 +623,7 @@ button.chat-chip-badge:hover { color: var(--c-fg); }
 .chat-prompt-pill { flex: none; font-size: 12px; padding: 1px 8px; border-radius: 999px; color: var(--c-ask); background: color-mix(in srgb, var(--c-ask) 12%, transparent); }
 .chat-prompt-tool { color: var(--c-muted); font: 12.5px/1.4 var(--c-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-prompt-body { margin: 0 0 10px; padding: 8px 10px; border-radius: 9px; background: var(--c-code); font: 12.5px/1.5 var(--c-mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 260px; overflow: auto; }
-.chat-prompt-q { font-weight: 600; margin: 0 0 8px; }
+.chat-prompt-q { font-weight: 600; margin: 0 0 8px; white-space: pre-line; } /* a question's own line breaks and paragraphs (prompt.js questionText) */
 .chat-prompt-opts { display: flex; flex-direction: column; gap: 5px; }
 #chat .chat-prompt-opt { display: flex; align-items: flex-start; gap: 10px; width: 100%; text-align: left; padding: 7px 10px; border: 1px solid var(--c-composer-line); border-radius: 9px; background: var(--c-composer); color: var(--c-fg); font: inherit; font-size: 14px; cursor: pointer; }
 #chat .chat-prompt-opt:hover:not(:disabled) { background: var(--c-hover); }

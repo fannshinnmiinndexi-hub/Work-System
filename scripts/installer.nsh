@@ -26,6 +26,13 @@
   ${EndIf}
 !macroend
 
+; Start Work at sign-in (customFinishPage): the value work/electron/sign-in.cjs reads and writes, through
+; Electron's login item settings, which quote the program and add its arguments after a space.
+!define SIGN_IN_KEY "Software\Microsoft\Windows\CurrentVersion\Run"
+!define SIGN_IN_APPROVED "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
+!define SIGN_IN_VALUE "MDFX03.Work"
+!define SIGN_IN_COMMAND '"$INSTDIR\Work.exe" --sign-in'
+
 !ifndef BUILD_UNINSTALLER
 Var oldWorkDir
 Var oldMiniDir
@@ -93,8 +100,41 @@ Var oldMiniDir
 
 !macro customFinishPage
   ; Nothing opens when setup ends (her word). The memory setup is in Dreaming: Settings › Memory setup.
+  ; One tick (her ask, 2026-12-11): start Work when she signs in to Windows, hidden in the tray, for the
+  ; task manager's window and clock. It is the Run value Settings › General turns on and off
+  ; (work/electron/sign-in.cjs); ticked when it is on already, so an update keeps her choice; unticked on
+  ; a first install. Unticked, only this installation's value goes. A silent install changes nothing.
   !define MUI_FINISHPAGE_TEXT "Work System is a Windows workspace for you and your AI agents. It brings Work, MiniBrowser, and Dreaming together in one place.$\r$\n$\r$\nTo set up or update your memory, open Dreaming, then Settings › Memory setup."
+  !define MUI_FINISHPAGE_TEXT_LARGE ; room for both paragraphs above the tick
+  !define MUI_FINISHPAGE_SHOWREADME ""
+  !define MUI_FINISHPAGE_SHOWREADME_TEXT "Start Work when I sign in to Windows"
+  !define MUI_FINISHPAGE_SHOWREADME_NOTCHECKED
+  !define MUI_FINISHPAGE_SHOWREADME_FUNCTION signInTicked
+  !define MUI_PAGE_CUSTOMFUNCTION_SHOW signInShow
+  !define MUI_PAGE_CUSTOMFUNCTION_LEAVE signInLeave
   !insertmacro MUI_PAGE_FINISH
+  ; After the page: its check box ($mui.FinishPage.ShowReadme) is declared there.
+  Function signInShow
+    ReadRegStr $0 HKCU "${SIGN_IN_KEY}" "${SIGN_IN_VALUE}"
+    ${If} $0 == '${SIGN_IN_COMMAND}'
+      SendMessage $mui.FinishPage.ShowReadme ${BM_SETCHECK} ${BST_CHECKED} 0
+    ${EndIf}
+  FunctionEnd
+  Function signInLeave
+    SendMessage $mui.FinishPage.ShowReadme ${BM_GETCHECK} 0 0 $0
+    ${If} $0 == ${BST_CHECKED}
+      WriteRegStr HKCU "${SIGN_IN_KEY}" "${SIGN_IN_VALUE}" '${SIGN_IN_COMMAND}'
+      DeleteRegValue HKCU "${SIGN_IN_APPROVED}" "${SIGN_IN_VALUE}" ; turned off in Task Manager before: on again
+    ${Else}
+      ReadRegStr $0 HKCU "${SIGN_IN_KEY}" "${SIGN_IN_VALUE}"
+      ${If} $0 == '${SIGN_IN_COMMAND}'
+        DeleteRegValue HKCU "${SIGN_IN_KEY}" "${SIGN_IN_VALUE}"
+        DeleteRegValue HKCU "${SIGN_IN_APPROVED}" "${SIGN_IN_VALUE}"
+      ${EndIf}
+    ${EndIf}
+  FunctionEnd
+  Function signInTicked ; signInLeave does it, ticked or not
+  FunctionEnd
 !macroend
 !endif
 
