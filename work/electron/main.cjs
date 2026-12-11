@@ -34,6 +34,7 @@ const { createBrowserPermissions } = require('./browser-permissions.cjs');
 const { createTerminalNotifications } = require('./terminal-notifications.cjs');
 const { createTasks } = require('./tasks.cjs');
 const { setPageTheme } = require('../../src/page-theme.cjs');
+const { reserveDownload } = require('../../src/downloads.cjs');
 const themes = require('../../src/themes.cjs');
 const appIcons = require('../../src/app-icons.cjs');
 
@@ -294,24 +295,58 @@ function workBrowserSession(record) {
   if (!record.browserSession) {
     const s = session.fromPartition(`${BROWSER_PARTITION}-${record.win.id}`);
     browserPermissions.bind(s);
-    s.on('will-download', (_event, item, contents) => remoteDownload(item, contents));
+    s.on('will-download', (event, item, contents) => saveDownload(event, item, contents));
+    watchDownloads(s);
     record.browserSession = s;
   }
   return record.browserSession;
 }
-// A page's download on a controlled host: into the shared folder, without the host's save dialog
-// (no one there to answer it); the PC in control is told, and can fetch it from the files panel.
-// Otherwise Electron's own save dialog, as before.
-function remoteDownload(item, contents) {
+// Downloads from this window's tabs (Work's own and profile tabs), for browser_tabs downloads: where
+// each was saved, once it's done. Kept per window, the last 50.
+const watchedSessions = new WeakSet();
+function watchDownloads(s) {
+  if (!s || watchedSessions.has(s)) return;
+  watchedSessions.add(s);
+  s.on('will-download', (_event, item, contents) => {
+    const record = contents && [...windows.values()].find(r => r.browserPages?.has(contents.id) || r.nativeTabs?.has(contents.id));
+    if (!record) return;
+    // Registered after the handler that chooses where it goes (saveDownload, MiniBrowser's downloads.cjs),
+    // so the path is known from the start. One with no path yet waits on someone (a dialog).
+    const entry = { name: item.getFilename(), url: item.getURL(), state: 'progressing', path: '', received: 0, total: item.getTotalBytes(), started: new Date().toISOString() };
+    const update = () => {
+      entry.received = item.getReceivedBytes(); entry.total = item.getTotalBytes(); entry.path = item.getSavePath() || entry.path;
+      if (entry.path) entry.name = path.basename(entry.path);
+      if (entry.state === 'progressing' && !entry.path) entry.waitingForUser = 'save dialog'; else delete entry.waitingForUser;
+    };
+    update();
+    (record.agentDownloads ||= []).push(entry);
+    if (record.agentDownloads.length > 50) record.agentDownloads.shift();
+    record.downloadCount = (record.downloadCount || 0) + 1;
+    item.on('updated', (_e, state) => { entry.state = state; update(); });
+    item.once('done', (_e, state) => { entry.state = state; update(); if (state !== 'completed') entry.path = ''; });
+  });
+}
+// A download from Work's own tabs is saved without a dialog (her ask, 2026-12-12: "every download
+// needs a save dialog ... so it do not need me clicking every time"): into her Downloads folder, as
+// MiniBrowser saves, named as the site gives it and numbered beside a file already there, with the
+// mark of the web. On a controlled host it goes into the shared folder instead (no one there to
+// answer a dialog); the PC in control is told, and can fetch it from the files panel.
+function saveDownload(event, item, contents) {
   const record = contents && [...windows.values()].find(r => r.browserPages?.has(contents.id) || r.nativeTabs?.has(contents.id));
-  if (!record || !remote.controlled(record) || !record.workspace) return;
-  const clean = path.basename(item.getFilename() || 'download').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/^\.+/, '_') || 'download';
-  const ext = path.extname(clean), stem = clean.slice(0, clean.length - ext.length);
-  let file = path.join(record.workspace, clean);
-  for (let n = 1; fs.existsSync(file); n++) file = path.join(record.workspace, `${stem} (${n})${ext}`);
+  const shared = record && remote.controlled(record) && record.workspace;
+  let file;
+  try { file = reserveDownload(shared ? record.workspace : app.getPath('downloads'), item.getFilename() || 'download'); }
+  catch { event.preventDefault(); return; }
   item.setSavePath(file);
-  item.once('done', (_e, state) => remoteAsk(record, { kind: 'notice',
-    text: state === 'completed' ? `Downloaded ${path.basename(file)} into the host’s folder.` : `The download of ${clean} didn’t finish.` }));
+  let referrer = '';
+  try { referrer = contents?.getURL() || ''; } catch {}
+  item.once('done', (_e, state) => {
+    if (state === 'completed') {
+      try { fs.writeFileSync(`${file}:Zone.Identifier`, `[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=${item.getURL()}\r\nReferrerUrl=${referrer}\r\n`, 'utf8'); } catch {}
+    } else { try { fs.unlinkSync(file); } catch {} }
+    if (shared) remoteAsk(record, { kind: 'notice',
+      text: state === 'completed' ? `Downloaded ${path.basename(file)} into the host’s folder.` : `The download of ${path.basename(file)} didn’t finish.` });
+  });
 }
 function forgetBrowsing(record) {
   if (!windows.size) browserPermissions.clear();
@@ -1033,6 +1068,7 @@ function moveNativeTab(record, tab, keepOthers = false) {
   if (remote.blocksLocal(record)) throw new Error('Work Remote is using this window.');
   if (!canMoveNativeTab(tab)) throw new Error('Open a website in MiniBrowser first.');
   const id = tab.content.id;
+  watchDownloads(tab.content.session);
   const moved = require('./native-mini-tab.cjs').moveTab(tab, record.win, nativeCallbacks(record, id, tab),
     // F12 on the moved page (MiniBrowser sees the key): Work's developer tools, with Work's icon.
     { devTools: page => !remote.blocksLocal(record) && pageDevTools(page), appDetails: workAppDetails() });
@@ -1532,6 +1568,9 @@ const computer = createComputer({ state, appearance, terminals, workExecutable,
 const signIn = createSignIn({ app, state, workExecutable, real: app.isPackaged && !isolated && !remoteOnly && isWin });
 handleWork('app:sign-in', (e) => { if (e[delegated]) throw new Error('Only on this PC.'); return signIn.get(); });
 handleWork('app:set-sign-in', (e, on) => { if (e[delegated]) throw new Error('Only on this PC.'); return signIn.set(on === true); });
+// The task list's switch (Settings › General): agents may do all she can in it. This PC's only.
+handleWork('tasks:agents', (e) => { if (e[delegated]) throw new Error('Only on this PC.'); return tasks?.available() ? tasks.agentsAll() : null; });
+handleWork('tasks:set-agents', (e, on) => { if (e[delegated]) throw new Error('Only on this PC.'); if (!tasks) throw new Error('There is no task list here.'); return tasks.setAgentsAll(on === true); });
 handleWork('computer:status', () => computer.status());
 handleWork('computer:set', (e, on) => computer.setEnabled(on === true));
 handleWork('computer:clear-approvals', () => computer.clearApprovals());
@@ -1547,7 +1586,8 @@ handleWork('computer:clear-log', () => computer.clearLog());
 // Claude's browser and computer-use tools work through Work Remote too: Claude Code runs on the host,
 // and acts on the host's pages and screen while another PC controls it (her ask, 2026-12-03).
 const bridge = startAgentBridge({ workData, fixture: isolated ? workData : undefined, scripts: SCRIPTS, windows, terminals, servers,
-  computer, profiles: { list: () => miniProfiles().profileList(), open: openProfileTab } });
+  computer, profiles: { list: () => miniProfiles().profileList(), open: openProfileTab, bookmarks: (p, q) => miniProfiles().profileBookmarks(p, q) },
+  taskWindow: () => tasks, reveal: (record) => { if (record.win.isMinimized()) record.win.restore(); record.win.show(); record.win.focus(); } });
 const files = startFiles({ handleWork, isAppWindow, senderWindow, sameDir, scripts: SCRIPTS,
   canOperate: e => !remote.blocksLocal(recordOf(e.sender)),
   canWatch: (e, folder) => { const r = ownRecord(e); return remote.mode(r) !== 'remote' && (!remote.blocksLocal(r) || sameDir(r?.workspace, folder)); },
@@ -1641,7 +1681,7 @@ if (process.env.MINI_BROWSER_TEST === '1') {
     hasBrowser: (id) => !!windows.get(id)?.browserSession,
   };
   // The task list's window, pop-ups and clock (tasks.cjs).
-  global.__workTasks = tasks && { ...tasks.test, toggle: tasks.toggle, tick: tasks.tick, error: tasks.error };
+  global.__workTasks = tasks && { ...tasks.test, toggle: tasks.toggle, tick: tasks.tick, error: tasks.error, agentWindow: tasks.agentWindow };
 }
 return {
   moveToWork,

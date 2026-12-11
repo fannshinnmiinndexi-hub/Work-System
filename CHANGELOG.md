@@ -1,5 +1,23 @@
 # Changelog
 
+## 3.3.2 — 2026-12-12
+
+- Downloads: a file from a tab of Work's browser panel saves straight into your Downloads folder, with no Save dialog to click each time (as MiniBrowser saves). A name already there gets a number, like `report (1).txt`.
+- Agent tools: a link or address that is a file says so. `browser_tabs new`, `browser_navigate` and `browser_click` return `download` (name, path) and a note, not "The new tab did not open." or "ERR_FAILED (-2)", so an agent doesn't take it for a failure and retry. A tab opened only for the file closes. `browser_tabs downloads` gives the path from the start, and `waitingForUser` if a download still waits on a dialog.
+- Agent tools: `browser_profiles open` and `browser_navigate` follow a page that sends itself on (a redirect or a sign-in "jump" page) and return where it lands.
+- Agent tools: a human check comes back as `signIn` with `kind: "verification"` and a note to hand the tab to you: Cloudflare's "Just a moment..." page and Turnstile, reCAPTCHA and hCaptcha. Invisible ones, like reCAPTCHA's badge, are left out.
+- Agent tools: a click by ref is no longer refused as "not visible" for a control that fades in under the mouse (QQ Mail's Preview). It still has to be laid out, not hidden by CSS, and not covered.
+- Agent tools: `browser_inspect` shows an element's title or hidden text when it says more than the element shows (`full="…"`, and `titles` for other short elements), so a recipient chip showing only a name can be checked before sending.
+- Agent tools: `expect` and `browser_wait` say to wait for something only the action brings; text already on the page (a sidebar's "Sent") is found at once.
+
+## 3.3.1 — 2026-12-11
+
+- Task list: the window's **–** folds it into a small round icon that stays on top of other windows, with a count of what is due today, overdue (in red) or waiting for you. Click it to open the window again; drag it anywhere. It stays folded after Work restarts.
+- Task list: agents can show your task list's window, fold it, or hide it (`work_tasks`, beside Work's other agent tools), without taking your typing focus.
+- Task list: **Agents in the task list**, a switch in Settings › General. Off, agents add and change items and suggest the rest, as before. On, they can do all you can there: give a run its permissions, change what a run you set up runs, where and when, accept or decline suggestions, and skip a missed run. Every change still says which agent made it. `mem task` gains accept, decline, skip, start, stop and settings.
+- Task list: an agent can now suggest giving a run permissions, or changing a run you set up; it goes in only if you accept it, and the suggestion's card shows the run's first message and permissions. Before, such a suggestion was refused.
+- Agent tools: `browser_profiles` lists or searches a MiniBrowser profile's bookmarks (names and addresses only). It says plainly when a profile tab lands on a sign-in (a password, a two-step code, or a sign-in address), and can hand the tab to you: Work comes to the front with a bar saying what to do, and the agent goes on in the same tab when you press **Continue**. `browser_tabs` lists the window's downloads with where each was saved. Browsing history and cookies stay out of reach.
+
 ## 3.3.0 — 2026-12-11
 
 - Memory (0.6.17): a new skill, wake-up. When you're caught in a loop (drifting, anxious, scattered), say "wake me up". The agent talks with you about what's happening and brings back what your memory holds: what you said you want, what you fight for, what you've already done, what you realized before, in your own words and with the real dates. It asks open questions and leaves the thinking and the choice to you; it never tells you what to do next, never lectures, and writes nothing to memory. If you keep a `wake-up.md` in your `.dreaming` folder, the agent reads it first and follows your rules for how to talk to you. Memory setup installs the skill with the others and never touches that file.

@@ -410,6 +410,15 @@ function findProfile(wanted) {
   if (byName.length === 1) return byName[0];
   throw new Error(`${byName.length ? 'Several' : 'No'} MiniBrowser profiles are named "${text}". Profiles: ${list.map(p => `${p.name} (${p.id})`).join(', ')}.`);
 }
+// Work's browser_profiles bookmarks: a profile's bookmarks, names and addresses only, read only.
+async function profileBookmarks(wanted, query) {
+  await ready;
+  const profile = findProfile(wanted);
+  const words = String(query || '').toLowerCase().split(/\s+/).filter(Boolean);
+  const all = bookmarksFor(profile.id).list().map(b => ({ name: b.title || '', url: b.url }));
+  const hits = words.length ? all.filter(b => words.every(w => (b.name + ' ' + b.url).toLowerCase().includes(w))) : all;
+  return { profile: { id: profile.id, name: profile.name }, total: hits.length, bookmarks: hits.slice(0, 200) };
+}
 const openingHidden = new Map();
 async function openProfileTab(wanted, url) {
   await ready;
@@ -526,7 +535,7 @@ app.on('window-all-closed', () => {});
 app.on('will-quit', () => { tray?.destroy(); try { profiles.dispose(); } catch (error) { console.error('Recovery cleanup:', error.message); } });
 function quitIfIdle() { if (!quitting && !tray && !openWindows().length && !workHost.hasWindows()) app.quit(); }
 const controller = { open: options => ready.then(() => openWindow(options)), pickTab, hasWindows: visibleOnly => !!openWindows(visibleOnly).length, quitIfIdle,
-  profileList, openProfileTab, returnedFromWork };
+  profileList, openProfileTab, profileBookmarks, returnedFromWork };
 workHost.attachMini(controller);
 return controller;
 }

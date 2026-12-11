@@ -10,6 +10,7 @@ One list of what is to be done: open loops, scheduled tasks, habits and interval
 - **Every change is logged with who made it:** the user, or the agent and its session. The log is the truth; the list is drawn from it.
 - **A guess never looks like a promise.** A time or check-by an agent set is marked as the agent's; one the user gave is marked as theirs.
 - **Nothing is approved for the user.** A run has only the permissions the user gave it.
+- **Unless the user lets agents do all they can.** A switch in Work's Settings (the list's `settings` entry, which only the user writes): with it on, an agent may also give a run its permissions, change a run the user gave them, accept or decline suggestions and skip a missed run. Every change still says which agent made it.
 - **It is not memory.** The list lives in the `.dreaming` folder beside the memory's store, like the profile and milestones, and never writes the memory log. Memory still changes only at "wrap up". Like the profile, it never goes into a copy of the system someone shares.
 
 ## An item
@@ -50,13 +51,13 @@ One list of what is to be done: open loops, scheduled tasks, habits and interval
 
 ## The window
 
-- A small floating window of its own, opened when Work starts and kept for as long as Work runs. It belongs to no Work window: it can sit over one or be dragged anywhere on the screen. As in the habit app it replaces, a shortcut shows or hides it from anywhere (Ctrl+Alt+T: Alt+H, the habit app's, stays with it while both run; 2026-12-11; no collapsing to a bar: she wouldn't use it), and it can stay on top of other windows.
+- A small floating window of its own, opened when Work starts and kept for as long as Work runs. It belongs to no Work window: it can sit over one or be dragged anywhere on the screen. As in the habit app it replaces, a shortcut shows or hides it from anywhere (Ctrl+Alt+T: Alt+H, the habit app's, stays with it while both run; 2026-12-11), and it can stay on top of other windows. Its **–** folds it into a small round icon, always on top, with a count of what is due today, overdue or waiting for the user (red when something is overdue); a click opens the window again, a drag moves the icon, and it stays folded across restarts (her ask, 2026-12-11, in place of the bar she didn't want). An agent shows, folds or hides it with Work's `work_tasks` tool, without taking the focus.
 - It shows what is due today (timed items, today's habits with their ticks, reminders running), the open loops, and what is being waited on, with any check-by that has passed marked overdue.
 - On each item: tick or done, drop, change (its first message and permissions included), and **Check**, which opens a new Work Chat conversation in the item's project folder (or the system's folder), starting with the item and asking the agent to find out where it stands and update it.
 
 ## Agents
 
-- One command for the list, `mem task`, from each session's start note: read the list, add, change, close.
+- One command for the list, `mem task`, from each session's start note: read the list, add, change, close, tick, reopen, start and stop a reminder; with the user's switch on, also accept, decline and skip (`mem task settings` says which).
 - **At session start,** after level 1: the items agents owe and anything overdue, at most about ten lines. The user's own items stay on their board.
 
 ## Switching over

@@ -283,3 +283,7 @@ Fangxin often corrects memory in the session that wraps up the day, and those co
 - The update takes that summary in like any other; one written after `mem night prepare` waits for the next update, which can be a second "wrap up" in the same session. Its recalls are still refused, and it is still never skipped.
 - The wrap-up skill summarizes the session first when it already holds her corrections; the summarize skill knows "/summarize" in a day's session means itself.
 - Tests: `tests/test_day_session_self.py`.
+
+## 2026-12-11 — Agents may do all she can in the task list (version 0.6.18)
+
+The task list (taskman 1.1.0) has a switch of hers, in Work's Settings: agents limited as before, or able to do all she can there (give a run its permissions, change a run she gave them, accept or decline suggestions, skip a missed run). The update's input named every accepted close as hers; an agent may accept one now, so it names whoever accepted (`memsys/tasklog.py`).

@@ -146,7 +146,8 @@ def closes(store, st, since: str | None, waiting: dict[str, object]) -> list[dic
         by = NAMES.get(e.get("by"), e.get("by"))
         if e.get("op") == "accept":
             s = next((x for x in entries if x.get("op") == "suggest" and x.get("sid") == e.get("sid")), {})
-            by = f"{NAMES.get(s.get('by'), s.get('by'))}, as the user accepted"
+            acceptor = "the user" if e.get("by") == "user" else NAMES.get(e.get("by"), e.get("by"))
+            by = f"{NAMES.get(s.get('by'), s.get('by'))}, as {acceptor} accepted"
         elif e.get("session"):
             by += f" (session {e['session']})"
         out.append({"cite": f"tasks [n{e['n']}]", "item": item["id"], "what": item.get("what", ""),

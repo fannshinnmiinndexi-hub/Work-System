@@ -33,6 +33,17 @@ const PAGES = {
     <aside id="form-pane" style="width:168px;height:120px;overflow:auto;background:#238b67"><div style="height:360px"></div></aside>
     <script>console.error('boom from the page'); fetch('/missing'); setTimeout(() => document.body.append(Object.assign(document.createElement('p'), { textContent: 'Arrived late' })), 1200);</script>`,
   '/second': '<title>Second</title><p>Second page</p>',
+  // A sign-in "jump" page that sends itself on after its load (QQ Mail's login_jump.html).
+  '/jump': '<title>Jumping</title><p>One moment</p><script>setTimeout(() => location.replace("/who"), 600)</script>',
+  // Human checks: a whole-page challenge, a reCAPTCHA checkbox; an invisible badge is no check.
+  '/challenge': '<title>Just a moment...</title><div id="challenge-stage">Verifying you are human.</div>',
+  '/captcha': '<title>Demo</title><form><iframe title="reCAPTCHA" src="/recaptcha/api2/anchor?k=demo" style="width:304px;height:78px"></iframe></form>',
+  '/badge': '<title>Shop</title><p>Welcome</p><div class="grecaptcha-badge" style="width:256px;height:60px"><iframe title="reCAPTCHA" src="/recaptcha/api2/anchor?k=demo&size=invisible" style="width:256px;height:60px"></iframe></div>',
+  // A toolbar shown only under the mouse, and recipient chips that show only a name.
+  '/compose': `<title>Compose</title><style>#bar { opacity: 0 } #bar:hover { opacity: 1 } .chip { cursor: pointer }</style>
+    <div id="to"><span class="chip" title="someone@example.com">someone</span> <span title="other@example.com">other</span></div>
+    <div id="bar"><button id="preview" onclick="document.querySelector('#shown').textContent = 'Previewed: ' + event.isTrusted">Preview</button></div>
+    <p id="shown"></p>`,
   '/embedded': `<title>Embedded controls</title>
     <iframe id="lesson" src="/frame-control" style="width:330px;height:135px"></iframe>
     <div id="card"></div><p id="shadow-result"></p>
@@ -86,6 +97,11 @@ async function run() {
       res.setHeader('Content-Type', 'text/html');
       return res.end('<title>Result</title><p>You searched ' + url.searchParams.get('q') + '</p><p>Trusted Enter: ' + url.searchParams.get('enter') + '</p>');
     }
+    // Sign-in pages (a password, a two-step code) and a file to download.
+    if (url.pathname === '/login') { res.setHeader('Content-Type', 'text/html'); return res.end('<title>Sign in</title><form><input name="user"><input type="password" name="pw"></form>'); }
+    if (url.pathname === '/two-step') { res.setHeader('Content-Type', 'text/html'); return res.end('<title>Check</title><p>Enter the code</p><input autocomplete="one-time-code" inputmode="numeric">'); }
+    if (url.pathname === '/get') { res.setHeader('Content-Type', 'text/html'); return res.end('<title>Get</title><a href="/report.txt">Get the report</a>'); }
+    if (url.pathname === '/report.txt') { res.setHeader('Content-Type', 'text/plain'); res.setHeader('Content-Disposition', 'attachment; filename="report.txt"'); return res.end('quarterly numbers'); }
     // Who the browser is signed in as: the cookie it sent.
     if (url.pathname === '/who') {
       res.setHeader('Content-Type', 'text/html');
@@ -100,6 +116,10 @@ async function run() {
     await once(server, 'listening');
     const base = `http://127.0.0.1:${server.address().port}`;
     electron = await _electron.launch({ executablePath: path.join(directory, 'Work.exe'), args: [project], cwd: directory, env });
+    // Downloads go into a folder of this run, never the real Downloads.
+    const downloadsDir = path.join(fixture, 'downloads');
+    fs.mkdirSync(downloadsDir);
+    await electron.evaluate(({ app }, dir) => app.setPath('downloads', dir), downloadsDir);
     const work = await until(() => electron.windows().find(p => p.url().includes('dist-renderer/index.html')), 'Work did not open.');
     await work.waitForFunction(() => !!window.__app?.browser);
     assert.equal(await work.evaluate(() => !!window.__app.api.getPanel('browser')), false, 'The browser panel starts closed');
@@ -344,6 +364,9 @@ async function run() {
     const miniWindows = () => electron.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()
       .filter(w => w.webContents.getURL() === 'mini://app/index.html').map(w => w.isVisible()));
     const whoPages = () => electron.evaluate(({ webContents }) => webContents.getAllWebContents().filter(c => c.getURL().endsWith('/who')).length);
+    // The profile's bookmarks, there before its first window opens (MiniBrowser reads them then).
+    const miniData = await electron.evaluate(({ app }) => app.getPath('userData'));
+    fs.writeFileSync(path.join(miniData, 'bookmarks.json'), JSON.stringify([{ url: base + '/who', title: 'Who am I' }, { url: 'https://example.com/docs', title: 'Team docs' }]));
     const profileList = await mcp('browser_profiles');
     assert.deepEqual(profileList.profiles.map(p => [p.name, p.active]), [['Default', true]], JSON.stringify(profileList));
     r = await mcp('browser_profiles', { action: 'open', url: base + '/who' });
@@ -372,7 +395,89 @@ async function run() {
     assert.equal(await whoPages(), 0);
     assert.deepEqual(await miniWindows(), [false]);
     await silent(false);
-    console.log('PASS: browser_profiles opens pages with a MiniBrowser profile\'s sign-ins in Work and shows nothing; Work\'s own tabs have none.');
+
+    // Bookmarks: names and URLs only, all of them or found by words.
+    r = await mcp('browser_profiles', { action: 'bookmarks' });
+    assert.deepEqual(r.bookmarks, [{ name: 'Who am I', url: base + '/who' }, { name: 'Team docs', url: 'https://example.com/docs' }], JSON.stringify(r));
+    assert.deepEqual((await mcp('browser_profiles', { action: 'bookmarks', query: 'team DOCS' })).bookmarks.map(b => b.name), ['Team docs']);
+    assert.deepEqual((await ok('profiles', 'bookmarks', 'who')).bookmarks.map(b => b.name), ['Who am I']);
+    // A profile tab that lands on a sign-in says so: a password, a two-step code.
+    r = await mcp('browser_profiles', { action: 'open', url: base + '/login' });
+    assert.deepEqual([r.signIn?.needed, r.signIn?.kind], [true, 'password'], JSON.stringify(r));
+    assert.match(r.note, /wants a sign-in for profile "Default"[\s\S]*handoff/);
+    assert.equal((await mcp('browser_navigate', { url: base + '/two-step' })).signIn?.kind, 'code');
+    assert.equal((await mcp('browser_navigate', { url: base + '/who' })).signIn, undefined, 'An ordinary page wants no sign-in.');
+    for (const [page, check] of [['/challenge', /whole page/], ['/captcha', /reCAPTCHA/]]) {
+      r = await mcp('browser_profiles', { action: 'open', url: base + page });
+      assert.equal(r.signIn?.kind, 'verification', page + ': ' + JSON.stringify(r));
+      assert.match(r.signIn.reason, check);
+      assert.match(r.note, /human check[\s\S]*handoff/);
+    }
+    assert.equal((await mcp('browser_navigate', { url: base + '/badge' })).signIn, undefined, 'An invisible reCAPTCHA is no check.');
+    await mcp('browser_navigate', { url: base + '/who' });
+    // Handoff: the user sees the tab with a bar; Continue gives it back, in the same tab.
+    const tabsBefore = (await ok('tabs')).tabs.length;
+    const handing = mcp('browser_profiles', { action: 'handoff', message: 'Sign in to the test site.' });
+    await until(() => work.evaluate(() => !!document.querySelector('.handoff-bar')), 'No handoff bar.');
+    assert.match(await work.textContent('.handoff-bar'), /Claude is waiting: Sign in to the test site\./);
+    assert.equal(await electron.evaluate(({ BrowserWindow }, id) => BrowserWindow.fromId(id).isVisible(), windowId), true, 'Work shows for a handoff.');
+    await work.click('.handoff-bar .btn.primary');
+    r = await handing;
+    assert.deepEqual([r.handedBack, r.answer, r.title], [true, 'continue', 'Who'], JSON.stringify(r));
+    assert.equal(await work.evaluate(() => !!document.querySelector('.handoff-bar')), false);
+    assert.equal((await ok('tabs')).tabs.length, tabsBefore, 'The agent goes on in the same tab.');
+    const cancelling = mcp('browser_profiles', { action: 'handoff' });
+    await until(() => work.evaluate(() => !!document.querySelector('.handoff-bar')), 'No handoff bar.');
+    await work.click('.handoff-bar .btn:not(.primary)');
+    assert.deepEqual([(await cancelling).handedBack, (await cancelling).answer], [false, 'cancel']);
+    // A handoff shows Work and the panel on purpose; the tools after it go back to showing nothing.
+    assert.ok((await electron.evaluate(() => globalThis.__reveal)).includes('show()'));
+    await mcp('work_panel', { panel: 'browser', action: 'close' });
+    await electron.evaluate(() => { globalThis.__reveal = []; });
+    // Downloads: where a file was saved.
+    await mcp('browser_navigate', { url: base + '/get' });
+    r = await ok('click', 'text=Get the report');
+    assert.match(r.download?.name || '', /^report\.txt$/, 'A link that is a file says download: ' + JSON.stringify(r));
+    const saved = await until(async () => (await ok('tabs', 'downloads')).downloads.find(d => d.state === 'completed'), 'The download did not finish.');
+    assert.equal(saved.name, 'report.txt');
+    assert.equal(path.dirname(saved.path), downloadsDir);
+    assert.equal(path.basename(saved.path), saved.name);
+    assert.equal(fs.readFileSync(saved.path, 'utf8'), 'quarterly numbers');
+    // A jump page: open and navigate return where it lands.
+    r = await mcp('browser_profiles', { action: 'open', url: base + '/jump' });
+    assert.equal(new URL(r.url).pathname, '/who', 'open waits out a jump page: ' + JSON.stringify(r));
+    assert.equal(new URL((await mcp('browser_navigate', { url: base + '/jump' })).url).pathname, '/who');
+    // Profile tabs close like any tab.
+    for (let t; (t = (await ok('tabs')).tabs.findIndex(x => x.fromMiniBrowser)) >= 0;) await ok('tabs', 'close', String(t));
+    await silent(false);
+    console.log('PASS: browser_profiles opens pages with a MiniBrowser profile\'s sign-ins in Work and shows nothing; Work\'s own tabs have none; bookmarks, sign-in pages, handoff, downloads and jump pages.');
+
+    // Work's own tabs: a file saves into Downloads with no dialog, and says download, not an error.
+    const tabCount = (await ok('tabs')).tabs.length;
+    r = await mcp('browser_tabs', { action: 'new', url: base + '/report.txt' });
+    assert.equal(r.error, undefined, JSON.stringify(r));
+    assert.equal(r.download?.name, 'report (1).txt', 'Numbered beside the one already there: ' + JSON.stringify(r));
+    assert.equal(r.tabs.length, tabCount, 'The tab opened only for the file closes.');
+    r = await mcp('browser_navigate', { url: base + '/report.txt' });
+    assert.equal(r.error, undefined, JSON.stringify(r));
+    assert.equal(r.download?.name, 'report (2).txt', JSON.stringify(r));
+    assert.match(r.note, /not a page[\s\S]*downloads/);
+    const ownSaved = await until(async () => { const d = (await ok('tabs', 'downloads')).downloads; return d.filter(x => x.state === 'completed').length === 3 && d; }, 'Work\'s own downloads did not finish (a save dialog?).');
+    for (const d of ownSaved) {
+      assert.equal(d.waitingForUser, undefined);
+      assert.equal(fs.readFileSync(d.path, 'utf8'), 'quarterly numbers');
+      assert.match(fs.readFileSync(d.path + ':Zone.Identifier', 'utf8'), /ZoneId=3/, 'Marked as from the web.');
+    }
+    assert.deepEqual(fs.readdirSync(downloadsDir).sort(), ['report (1).txt', 'report (2).txt', 'report.txt']);
+    // A toolbar shown only under the mouse is clicked (the mouse moves there first); chips show their full address.
+    await mcp('browser_navigate', { url: base + '/compose' });
+    r = await mcp('browser_click', { selector: '#preview', expect: { text: 'Previewed: true' } });
+    assert.equal(r.confirmation?.found, true, JSON.stringify(r));
+    r = await mcp('browser_inspect');
+    assert.ok(r.elements.some(e => /"someone" full="someone@example\.com"/.test(e)), JSON.stringify(r.elements));
+    assert.deepEqual(r.titles, ['"other" full="other@example.com"']);
+    await silent(false);
+    console.log('PASS: Work\'s own tabs download into Downloads without a dialog and say download; jump pages, hover toolbars and recipient chips.');
 
     // A Work terminal: Work's codex first on PATH.
     await electron.evaluate(({ BrowserWindow }, id) => BrowserWindow.fromId(id).showInactive(), windowId);

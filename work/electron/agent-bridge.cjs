@@ -19,7 +19,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 // `fixture`: the disposable data folder of a test run, else undefined. `computer`: computer.cjs,
 // which answers the work-computer tools (`work-mcp.exe --computer`) on the same pipe.
 // `profiles`: MiniBrowser's profiles for browser_profiles (main.cjs openProfileTab), { list, open }.
-function startAgentBridge({ workData, fixture, scripts, windows, terminals, servers, computer, profiles, blocked = () => false }) {
+function startAgentBridge({ workData, fixture, scripts, windows, terminals, servers, computer, profiles, taskWindow, reveal, blocked = () => false }) {
   const file = path.join(workData, 'bridge.json');
 
   // Work's own page, for its browser panel: open it, list and switch tabs (browser.js, agent*).
@@ -32,9 +32,10 @@ function startAgentBridge({ workData, fixture, scripts, windows, terminals, serv
   };
   const currentTarget = record => currentPage(record)?.content;
   // The active page once it is there and matches the panel's active tab (after a switch or a new tab).
-  async function activeTarget(record, ms = 10000) {
+  async function activeTarget(record, ms = 10000, stop = () => false) {
     const until = Date.now() + ms;
     for (;;) {
+      if (stop()) return null;
       const want = await panel(record, 'return b.active?.id;').catch(() => null);
       const target = currentTarget(record);
       if (target && target.id === want && target.getURL()) return target;
@@ -78,16 +79,50 @@ function startAgentBridge({ workData, fixture, scripts, windows, terminals, serv
     return job.finally(() => { if (pageJobs.get(page) === job) pageJobs.delete(page); });
   }
 
+  // A link or an address that turns out to be a file: the download it started (main.cjs watchDownloads
+  // counts them), said plainly, so an agent doesn't take the missing page for a failure and try again.
+  const downloadCount = record => record.downloadCount || 0;
+  const downloadsSince = (record, count) => {
+    const n = downloadCount(record) - count;
+    return n > 0 ? (record.agentDownloads || []).slice(-n) : [];
+  };
+  function downloadResult(started) {
+    const d = started[started.length - 1];
+    const download = { state: d.state === 'progressing' ? 'started' : d.state, name: d.name, url: d.url,
+      ...(d.path ? { path: d.path } : {}), ...(d.waitingForUser ? { waitingForUser: d.waitingForUser } : {}) };
+    return { download, ...(started.length > 1 ? { downloadsStarted: started.length } : {}),
+      note: `This is a file, not a page: it is downloading${d.path ? ' to ' + d.path : ''}. The page did not change. Follow it with browser_tabs action "downloads"; don't open it again.` };
+  }
+  async function untilDownload(record, count, ms) {
+    const end = Date.now() + ms;
+    while (!downloadsSince(record, count).length && Date.now() < end) await sleep(100);
+    return downloadsSince(record, count);
+  }
+
   async function tabs(record, command) {
     const action = command.tab || 'list';
     const index = Number(command.index);
     if (action === 'list') return { tabs: await panel(record, 'return b.agentTabs();') };
+    if (action === 'downloads') return { downloads: (record.agentDownloads || []).map(d => ({ ...d })) };
     if (action === 'new') {
       const url = command.url ? pageAgent.httpUrl(command.url) : 'about:blank';
-      await panel(record, `return b.agentNewTab(${JSON.stringify(url)});`);
-      const target = await activeTarget(record);
+      const count = downloadCount(record);
+      const id = await panel(record, `return b.agentNewTab(${JSON.stringify(url)});`);
+      const target = await activeTarget(record, 10000, () => downloadsSince(record, count).length > 0);
+      if (target) {
+        await pageAgent.settled(target, async () => {});
+        await pageAgent.arrived(target);
+      }
+      const started = target ? downloadsSince(record, count) : await untilDownload(record, count, 1500);
+      if (started.length) {
+        // Like a browser, the tab opened only for the file closes; one that shows a page stays.
+        if (!target || ['', 'about:blank'].includes(target.getURL())) {
+          await panel(record, `const i = b.tabs.findIndex(t => t.id === ${JSON.stringify(id)}); return i < 0 ? null : b.agentClose(i);`).catch(() => {});
+        }
+        const now = currentTarget(record);
+        return { ...downloadResult(started), tabs: await panel(record, 'return b.agentTabs();'), ...(now ? await pageAgent.pageState(now) : {}) };
+      }
       if (!target) throw new Error('The new tab did not open.');
-      await pageAgent.settled(target, async () => {});
       return { tabs: await panel(record, 'return b.agentTabs();'), ...(await pageAgent.pageState(target)) };
     }
     if (!Number.isInteger(index)) throw new Error('Give the tab\'s index (from browser_tabs with action "list").');
@@ -103,6 +138,15 @@ function startAgentBridge({ workData, fixture, scripts, windows, terminals, serv
   // A click or a key may open a new tab (a link to a new window): the agent goes on in it.
   async function acting(record, target, run, expect) {
     const before = record.activeBrowserId;
+    const count = downloadCount(record);
+    const withDownload = r => { const started = downloadsSince(record, count); return started.length ? { ...r, ...downloadResult(started) } : r; };
+    // A link that left the page as it was may be a file whose answer is still coming: give it a moment.
+    // (A navigation that becomes a download counts as pageChanged, so the address decides.)
+    const fromUrl = target.getURL();
+    const linkStayed = r => {
+      const href = /^\[\d+\] link\b.* → (\S+)/.exec(r.clicked || '')?.[1];
+      return !!href && r.url === fromUrl && href.split('#')[0] !== fromUrl.split('#')[0];
+    };
     // Work and MiniBrowser can distinguish tool input from desktop input. A
     // key or link must not trigger a host shortcut or a foreground pop-up.
     let result;
@@ -116,11 +160,12 @@ function startAgentBridge({ workData, fixture, scripts, windows, terminals, serv
       if (next && next !== target) {
         pageLog.watch(next);
         await pageAgent.settled(next, async () => {});
-        return { ...result, openedNewTab: true, nowIn: await pageAgent.pageState(next),
-          ...(expect ? { confirmation: await checkExpected(next, expect) } : {}) };
+        return withDownload({ ...result, openedNewTab: true, nowIn: await pageAgent.pageState(next),
+          ...(expect ? { confirmation: await checkExpected(next, expect) } : {}) });
       }
     }
-    return expect ? { ...result, confirmation: await checkExpected(target, expect) } : result;
+    if (linkStayed(result)) await untilDownload(record, count, 2000);
+    return withDownload(expect ? { ...result, confirmation: await checkExpected(target, expect) } : result);
   }
 
   // Invalid or ambiguous postconditions don't erase the fact that the click was sent.
@@ -171,12 +216,42 @@ function startAgentBridge({ workData, fixture, scripts, windows, terminals, serv
       return record.win.webContents.executeJavaScript(`window.__app.agentTerminal(${JSON.stringify(opts)})`);
     }
     if (command.action === 'tabs') return tabs(record, command);
+    // The task list's window (tasks.cjs agentWindow): shown without the focus, folded, or hidden.
+    if (command.action === 'tasks') {
+      const op = String(command.op || 'show');
+      if (!['show', 'collapse', 'hide', 'status'].includes(op)) throw new Error('action must be show, collapse, hide or status.');
+      const tw = taskWindow?.();
+      if (!tw) throw new Error('There is no task list in this Work.');
+      return tw.agentWindow(op);
+    }
     // MiniBrowser's profiles, and a page opened with one's sign-ins as a new tab of this panel.
     if (command.action === 'profiles') {
       if (!profiles) throw new Error('MiniBrowser profiles are not available in this Work.');
       const op = command.op || 'list';
       if (op === 'list') return { profiles: await profiles.list() };
-      if (op !== 'open') throw new Error('action is list or open.');
+      if (op === 'bookmarks') {
+        const profile = typeof command.profile === 'string' ? command.profile : undefined;
+        return profiles.bookmarks(profile, typeof command.query === 'string' ? command.query.slice(0, 200) : '');
+      }
+      // Sign-in handoff: the user sees this tab (the panel opens, Work comes to the front) with a bar
+      // saying what to do; the agent goes on in the same tab once they press Continue.
+      if (op === 'handoff') {
+        const target = await activeTarget(record);
+        if (!target) throw new Error('There is no tab to hand over. Open one with browser_profiles first.');
+        const text = typeof command.message === 'string' && command.message.trim() ? command.message.trim().slice(0, 300) : 'Sign in on this page.';
+        const seconds = Math.max(10, Math.min(900, Number(command.timeout) || 300));
+        await panel(record, 'return b.agentOpenPanel();');
+        reveal?.(record);
+        let timer;
+        const answer = await Promise.race([
+          record.win.webContents.executeJavaScript(`window.__app.browser.agentHandoff(${JSON.stringify(text)})`),
+          new Promise(resolve => { timer = setTimeout(() => resolve('timeout'), seconds * 1000); }),
+        ]).finally(() => clearTimeout(timer));
+        if (answer === 'timeout') await record.win.webContents.executeJavaScript('window.__app.browser.agentHandoffEnd()').catch(() => {});
+        const now = await activeTarget(record);
+        return { handedBack: answer === 'continue', answer, ...(now ? await pageAgent.pageState(now) : {}) };
+      }
+      if (op !== 'open') throw new Error('action is list, open, bookmarks or handoff.');
       if (typeof command.url !== 'string' || !command.url.trim()) throw new Error('open needs a url.');
       const url = pageAgent.httpUrl(command.url);
       const profile = typeof command.profile === 'string' ? command.profile : undefined;
@@ -185,7 +260,13 @@ function startAgentBridge({ workData, fixture, scripts, windows, terminals, serv
       if (!target || target.id !== opened.id) throw new Error('The tab did not open in Work.');
       pageLog.watch(target);
       await pageAgent.settled(target, async () => {});
-      return { profile: opened.profile, tabs: await panel(record, 'return b.agentTabs();'), ...(await pageAgent.pageState(target)) };
+      await pageAgent.arrived(target);
+      const state = await pageAgent.pageState(target);
+      // A profile tab that lands on a sign-in says so plainly (signIn is in the state too).
+      return { profile: opened.profile, tabs: await panel(record, 'return b.agentTabs();'), ...state,
+        ...(state.signIn ? { note: state.signIn.kind === 'verification'
+          ? `This page asks for a human check before it opens (${state.signIn.reason}). Don't try to pass it: ask the user, or use action "handoff" with a message like "Complete the check on this page", then continue.`
+          : `This page wants a sign-in for profile "${opened.profile.name}" (${state.signIn.reason}). Ask the user, or use action "handoff" so they can sign in here, then continue.` } : {}) };
     }
     if (command.expect != null) pageAgent.validateWait(command.expect);
     const page = await pageFor(record, command.action === 'navigate' && !['back', 'forward'].includes(command.url));
@@ -204,7 +285,17 @@ function startAgentBridge({ workData, fixture, scripts, windows, terminals, serv
     if (command.action === 'scroll') return withViewport(() => pageAgent.scroll(target, command));
     if (command.action === 'wait') return pageAgent.wait(target, command);
     if (command.action === 'navigate') {
-      const r = await pageAgent.navigate(target, command);
+      const count = downloadCount(record);
+      let r;
+      try { r = await pageAgent.navigate(target, command); }
+      catch (error) {
+        // Chromium ends a navigation that becomes a download with an error (ERR_FAILED, -2, or ERR_ABORTED).
+        const started = await untilDownload(record, count, 1500);
+        if (!started.length) throw error;
+        return { ...downloadResult(started), ...(await pageAgent.pageState(target)) };
+      }
+      const started = downloadsSince(record, count);
+      if (started.length) return { ...r, ...downloadResult(started) };
       if (command.expect) {
         const readiness = await checkExpected(target, command.expect);
         return { ...r, ...(readiness.url ? { url: readiness.url, title: readiness.title } : {}), readiness };
