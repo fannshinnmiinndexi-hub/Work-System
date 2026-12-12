@@ -287,3 +287,12 @@ Fangxin often corrects memory in the session that wraps up the day, and those co
 ## 2026-12-11 — Agents may do all she can in the task list (version 0.6.18)
 
 The task list (taskman 1.1.0) has a switch of hers, in Work's Settings: agents limited as before, or able to do all she can there (give a run its permissions, change a run she gave them, accept or decline suggestions, skip a missed run). The update's input named every accepted close as hers; an agent may accept one now, so it names whoever accepted (`memsys/tasklog.py`).
+
+## 2026-12-13: A decided suggestion stays decided (version 0.6.19)
+
+A profile card came back after every Add, and each Add wrote its lines again. Wrap-up had put two suggestions with a `Status:` line each in one `## ` part. Marking changed the first Status and reading took the last, so the part never stopped waiting. People's and milestones' suggestions had the same fault.
+
+- **One card per part.** A part (or a person's entry, or a milestone) is one suggestion. Its first `Status:` line is the one read and the one marked, for all three kinds, and marking takes out any others (`memsys/suggestions.py`, `people.py`, `milestones.py`).
+- **Nothing twice.** Adding a profile suggestion leaves out lines its section already has; adding a milestone leaves it out when the thread has one of that date and title.
+- **Caught at wrap-up.** `mem people check` now reads the profile's parts too, and it and `mem milestones check` name any suggestion with more than one `Status:` line. The wrap-up skill shows the profile's form: one Status per part, and the heading is the section's exact name.
+- Tests: `tests/test_suggestions.py`.

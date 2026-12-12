@@ -406,6 +406,7 @@ class Suggestion:
     heading: str
     line: int  # where the '### ' heading is, 0-based
     fields: dict[str, str]
+    statuses: int = 0  # how many Status fields it has: the first counts, and more than one is a mistake
 
     def as_json(self, repo: Path | None = None) -> dict:
         d = suggestions_dir(repo)
@@ -442,6 +443,10 @@ def parse_suggestions(path: Path) -> tuple[list[Suggestion], list[str]]:
                 if not sep or k not in SUGG_FIELDS:
                     errs.append(f"{path.name} line {i + 1}: {part.strip()!r} is not a field")
                     continue
+                if k == "Status":
+                    cur.statuses += 1
+                    if cur.statuses > 1:
+                        continue
                 cur.fields[k] = v.strip()
         elif ln.strip():
             errs.append(f"{path.name} line {i + 1}: text before the first '### <name>'")
@@ -452,6 +457,8 @@ def parse_suggestions(path: Path) -> tuple[list[Suggestion], list[str]]:
         st = s.fields.get("Status", "suggested")
         if st not in ("suggested", "added", "declined"):
             errs.append(f"{path.name}, {s.heading}: Status is suggested, added or declined, not {st!r}")
+        if s.statuses > 1:
+            errs.append(f"{path.name}, {s.heading}: {s.statuses} Status: lines; a suggestion has one")
         probe = Person("x", s.heading, {k: v for k, v in s.fields.items() if k in FIELDS})
         errs += [f"{path.name}, {s.heading}: {e}" for e in problems(probe)]
     return out, errs
@@ -479,16 +486,23 @@ def _find_person(name: str, repo: Path | None = None) -> str | None:
 
 
 def _mark(s: Suggestion, status: str) -> None:
+    """Set the suggestion's Status where its first one is, and take out any others."""
     lines = s.file.read_text(encoding="utf-8").replace("\r\n", "\n").split("\n")
     if not lines[s.line].startswith("### ") or lines[s.line][4:].strip() != s.heading:
         raise PeopleError("the suggestions file changed; open People again")
-    end = next((i for i in range(s.line + 1, len(lines)) if lines[i].startswith("#")), len(lines))
-    for i in range(s.line + 1, end):
-        if lines[i].startswith("Status:"):
-            lines[i] = f"Status: {status}"
-            break
-    else:
-        lines.insert(s.line + 1, f"Status: {status}")
+    end = next((i for i in range(s.line + 1, len(lines)) if lines[i].startswith(("## ", "### "))), len(lines))
+    body, marked = [], False
+    for ln in lines[s.line + 1:end]:
+        parts = ln.split(SEP)  # as parse_suggestions reads them
+        rest = [p for p in parts if p.partition(":")[0].strip() != "Status"]
+        if len(rest) < len(parts) and not marked:
+            body.append(f"Status: {status}")
+            marked = True
+        if rest:
+            body.append(SEP.join(rest))
+    if not marked:
+        body.insert(0, f"Status: {status}")
+    lines[s.line + 1:end] = body
     tmp = s.file.with_suffix(".tmp")
     tmp.write_text("\n".join(lines), encoding="utf-8")
     fsutil.replace(tmp, s.file)
@@ -551,7 +565,10 @@ def _list(v: str) -> list[str]:
 
 
 def check_all(store, repo: Path | None = None) -> list[str]:
-    """Problems in the person files and the people suggestions: what `people check` prints."""
+    """Problems in the person files and in the suggestions files, people's and the profile's parts:
+    what `people check` prints."""
+    from . import suggestions
+
     people, errs = load_all(repo)
     ids = {b["id"] for b in block_index(store)}
     for s, p in people.items():
@@ -565,7 +582,7 @@ def check_all(store, repo: Path | None = None) -> list[str]:
         for b in _list(s.fields.get("Blocks", "")):
             if b not in ids:
                 errs.append(f"{s.file.name}, {s.heading}: block {b} is not in the memory")
-    return errs
+    return errs + suggestions.check_profile(repo)
 
 
 # the command line --------------------------------------------------------------------------------

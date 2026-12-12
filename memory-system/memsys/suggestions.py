@@ -10,9 +10,13 @@ A profile suggestion is a part of its file:
     Why: …
     Status: suggested | added | declined
 
+A part is one suggestion, with one card and one Status. If it has several Status lines by mistake, the
+first is the one read and the one marked, marking takes the others out, and `people check` names it.
+
 It waits while its Status is suggested, or when it has none and the file has no Status line of its
 own above the first part. Adding puts its "- " lines at the end of that section of that profile file
-(a new section at the end if there is none), keeping the file's version before in profile/.history/.
+(a new section at the end if there is none), but for lines already there, and keeps the file's version
+before in profile/.history/.
 """
 from __future__ import annotations
 
@@ -45,7 +49,8 @@ class ProfileSuggestion:
     section: str        # the section in it ('' for the end of the file)
     lines: list[str]    # the '- ' lines to add
     why: str = ""
-    status: str | None = None
+    status: str | None = None   # the first Status line's
+    statuses: int = 0           # how many Status lines the part has; more than one is a mistake
     other: list[str] = field(default_factory=list)
 
     def as_json(self, repo: Path | None = None) -> dict:
@@ -85,7 +90,9 @@ def parse_profile(path: Path) -> list[ProfileSuggestion]:
                 elif body.startswith("Why:"):
                     s.why = body[4:].strip()
                 elif body.startswith("Status:"):
-                    s.status = body[7:].strip().split()[0].lower() if body[7:].strip() else None
+                    s.statuses += 1
+                    if s.statuses == 1:
+                        s.status = body[7:].strip().split()[0].lower() if body[7:].strip() else None
                 elif body.strip():
                     s.other.append(body)
             if s.status is None and decided_file:
@@ -103,6 +110,20 @@ def profile_pending(repo: Path | None = None) -> list[ProfileSuggestion]:
     for f in sorted(d.glob("*.md")):
         out += [s for s in parse_profile(f) if (s.status or "suggested") == "suggested" and s.lines]
     return out
+
+
+def check_profile(repo: Path | None = None) -> list[str]:
+    """Problems in the profile parts of the suggestions files, for `people check`."""
+    d = _profile(repo) / "suggestions"
+    errs = []
+    for f in sorted(d.glob("*.md")) if d.is_dir() else []:
+        for s in parse_profile(f):
+            where = f"{f.name} line {s.line + 1} ({s.target}{', ' + s.section if s.section else ''})"
+            if s.statuses > 1:
+                errs.append(f"{where}: {s.statuses} Status: lines; a part is one suggestion, with one Status: line")
+            if s.status not in (None, "decided", *STATUSES):
+                errs.append(f"{where}: Status is suggested, added or declined, not {s.status!r}")
+    return errs
 
 
 def _get_profile(file: str, line: int, repo: Path | None = None) -> ProfileSuggestion:
@@ -124,18 +145,26 @@ def _mark_profile(s: ProfileSuggestion, status: str) -> None:
     if not m or m.group(1).strip() != s.target or (m.group(2) or "").strip() != s.section:
         raise SuggestionError("the suggestions file changed; open the view again")
     end = next((j for j in range(s.line + 1, len(lines)) if lines[j].startswith("## ")), len(lines))
-    for j in range(s.line + 1, end):
-        if lines[j].startswith("Status:"):
-            lines[j] = f"Status: {status} ({time.strftime('%Y-%m-%d')})"
-            break
+    mark = f"Status: {status} ({time.strftime('%Y-%m-%d')})"
+    at = [j for j in range(s.line + 1, end) if lines[j].startswith("Status:")]
+    if at:
+        lines[at[0]] = mark
+        for j in reversed(at[1:]):
+            del lines[j]
     else:
         last = max((j for j in range(s.line, end) if lines[j].strip()), default=s.line)
-        lines.insert(last + 1, f"Status: {status} ({time.strftime('%Y-%m-%d')})")
+        lines.insert(last + 1, mark)
     _write(s.file, lines)
 
 
+def _not_in(new: list[str], have: list[str]) -> list[str]:
+    there = {ln.strip() for ln in have}
+    return [ln for ln in new if ln.strip() not in there]
+
+
 def add_profile(file: str, line: int, repo: Path | None = None) -> str:
-    """Put the suggestion's lines in its profile file. Returns that file, relative to profile/."""
+    """Put the suggestion's lines in its profile file, but for those its section has already.
+    Returns that file, relative to profile/."""
     s = _get_profile(file, line, repo)
     base = _profile(repo).resolve()
     target = (base / s.target).resolve()
@@ -145,17 +174,23 @@ def add_profile(file: str, line: int, repo: Path | None = None) -> str:
     lines = _read(target) if target.exists() else [f"# {target.stem}", ""]
     while lines and not lines[-1].strip():
         lines.pop()
+    new = list(dict.fromkeys(s.lines))
     if s.section:
         head = next((i for i, ln in enumerate(lines) if re.match(r"^#{2,3} ", ln)
                      and ln.lstrip("#").strip().lower() == s.section.lower()), None)
         if head is None:
-            lines += ["", f"## {s.section}", *s.lines]
+            lines += ["", f"## {s.section}", *new]
         else:
             end = next((j for j in range(head + 1, len(lines)) if re.match(r"^#{1,3} ", lines[j])), len(lines))
+            new = _not_in(new, lines[head:end])
             last = max((j for j in range(head, end) if lines[j].strip()), default=head)
-            lines[last + 1:last + 1] = s.lines
+            lines[last + 1:last + 1] = new
     else:
-        lines += s.lines
+        new = _not_in(new, lines)
+        lines += new
+    if not new:  # all there already: only the mark was missing
+        _mark_profile(s, "added")
+        return rel.as_posix()
     if target.exists():
         hist = base / ".history"
         hist.mkdir(exist_ok=True)
@@ -218,11 +253,22 @@ def _mark_milestone(store, path: Path, text: str, m, status: str) -> None:
             break
     else:
         lines.insert(head + 1, f"Status: {status}")
-    milestones.save(store, path, "\n".join(lines), "user", f"suggestion {status}")
+    # One Status line for each suggestion, the first: the save refuses a file with more in any of them.
+    out, seen = [], None
+    for ln in lines:
+        if ln.startswith("## "):
+            seen = False
+        elif ln.startswith("Status:") and seen is not None:
+            if seen:
+                continue
+            seen = True
+        out.append(ln)
+    milestones.save(store, path, "\n".join(out), "user", f"suggestion {status}")
 
 
 def add_milestone(store, file: str, line: int) -> str:
-    """Put the suggested milestone in its thread (a new thread if there is none). Returns the thread file."""
+    """Put the suggested milestone in its thread (a new thread if there is none), unless the thread has
+    one of that date and title already. Returns the thread file."""
     from . import milestones
 
     path, text, m = _get_milestone(store, file, line)
@@ -235,7 +281,11 @@ def add_milestone(store, file: str, line: int) -> str:
             raise milestones.MilestoneError("not a thread")
     except milestones.MilestoneError:
         tpath = milestones.new_thread(store, name)
-    tlines = tpath.read_text(encoding="utf-8").replace("\r\n", "\n").rstrip("\n").split("\n")
+    ttext = tpath.read_text(encoding="utf-8")
+    if any((x.date, x.title) == (m.date, m.title) for x in milestones.parse(ttext).milestones):
+        _mark_milestone(store, path, text, m, "added")
+        return tpath.name
+    tlines = ttext.replace("\r\n", "\n").rstrip("\n").split("\n")
     block = [f"## {m.date} — {m.title}", *([f"Steps: {', '.join(m.steps)}"] if m.steps else []), *([m.text] if m.text else [])]
     at = next((i for i, ln in enumerate(tlines) if (h := milestones.HEAD_RE.match(ln)) and h.group(1) > m.date), None)
     if at is None:

@@ -2,7 +2,7 @@
 import json
 import unittest
 
-from memsys import milestones
+from memsys import milestones, people
 from memsys import suggestions as sg
 
 from tests.test_people_and_app import Base
@@ -57,6 +57,86 @@ class Profile(Base):
         with self.assertRaisesRegex(sg.SuggestionError, "no suggestions file"):
             sg.add_profile("../personal.md", 0, self.repo)
 
+    def test_two_statuses_are_one_suggestion(self):
+        # As a wrap-up wrote it on 2026-12-12: two lines in one part, each with its own Status.
+        part = ("## personal.md, Work and attention\n- one. Source: x.1\nWhy: a.\nStatus: suggested\n\n"
+                "- two. Source: x.2\nWhy: b.\nStatus: suggested\n\n")
+        self.write("2026-12-12.md", "# Suggestions\n\n" + part + "## personal.md, School\n- y\nStatus: suggested\n")
+        errs = sg.check_profile(self.repo)
+        self.assertEqual(len(errs), 1)
+        self.assertRegex(errs[0], r"2026-12-12.md line 3 \(personal.md, Work and attention\): 2 Status: lines")
+        self.assertEqual(people.check_all(self.s, self.repo), errs)  # what `mem people check` prints
+        first = sg.profile_pending(self.repo)[0]
+        self.assertEqual(len(first.lines), 2)
+        sg.add_profile("2026-12-12.md", first.line, self.repo)
+        self.assertEqual([s.section for s in sg.profile_pending(self.repo)], ["School"])
+        with self.assertRaisesRegex(sg.SuggestionError, "added already"):
+            sg.add_profile("2026-12-12.md", first.line, self.repo)
+        text = (self.repo / "profile" / "personal.md").read_text(encoding="utf-8")
+        self.assertEqual((text.count("- one."), text.count("- two.")), (1, 1))
+        self.assertEqual(sg.check_profile(self.repo), [])  # marking left one Status
+        self.write("2026-12-12.md", part)
+        sg.decline_profile("2026-12-12.md", 0, self.repo)
+        self.assertEqual(sg.profile_pending(self.repo), [])
+        with self.assertRaisesRegex(sg.SuggestionError, "declined already"):
+            sg.decline_profile("2026-12-12.md", 0, self.repo)
+
+    def test_the_first_status_counts(self):
+        # What the old marking left: the first Status decided, the second still "suggested".
+        self.write("2026-12-12.md", "## personal.md, School\n- one\nStatus: added (2026-12-13)\n- two\nStatus: suggested\n")
+        self.assertEqual(sg.profile_pending(self.repo), [])
+        self.assertEqual(len(sg.check_profile(self.repo)), 1)
+
+    def test_lines_already_in_the_section_are_left_out(self):
+        self.write("2026-12-12.md", "## personal.md, Work and attention\n- 2026-11-20 — old line.\n- new\n- new\n\n"
+                   "## personal.md, Work and attention\n- new\n\n## personal.md, School\n- new\n")
+        for _ in range(3):
+            sg.add_profile("2026-12-12.md", sg.profile_pending(self.repo)[0].line, self.repo)
+        text = (self.repo / "profile" / "personal.md").read_text(encoding="utf-8")
+        # Once in each section: another section's line is no reason to leave it out.
+        self.assertEqual(text, PERSONAL.replace("old line.\n", "old line.\n- new\n").replace("- x\n", "- x\n- new\n"))
+        self.assertEqual(sg.profile_pending(self.repo), [])
+
+    def test_check_names_an_unknown_status(self):
+        self.write("2026-12-12.md", "## personal.md\n- a\nStatus: maybe\n")
+        self.assertRegex(sg.check_profile(self.repo)[0], "not 'maybe'")
+
+
+class People(Base):
+    def write(self, *entries):
+        (self.repo / "profile" / "suggestions" / "2026-12-12.md").write_text(
+            "## People\n\n" + "\n".join(entries), encoding="utf-8")
+
+    def waiting(self):
+        return people.all_suggestions(self.repo)[0]
+
+    def test_two_statuses_new(self):
+        self.write("### Mo\nStatus: suggested\nAction: new\nType: friend\nStatus: suggested\nWhy: met.\n",
+                   "### Lan\nStatus: suggested\nAction: new\nType: friend\n")
+        self.assertTrue(any("Mo: 2 Status: lines" in e for e in people.check_all(self.s, self.repo)))
+        mo = self.waiting()[0]
+        people.apply_suggestion("2026-12-12.md", mo.line, self.repo)
+        self.assertEqual([s.heading for s in self.waiting()], ["Lan"])
+        with self.assertRaisesRegex(people.PeopleError, "already added"):
+            people.apply_suggestion("2026-12-12.md", mo.line, self.repo)
+        self.assertEqual(people.check_all(self.s, self.repo), [])
+
+    def test_two_statuses_blocks_and_decline(self):
+        self.put("mo", "# Mo\n")
+        entry = f"### Mo\nAction: blocks · Status: suggested\nBlocks: {S1}.1\nStatus: suggested\n"
+        self.write(entry)
+        line = self.waiting()[0].line
+        people.apply_suggestion("2026-12-12.md", line, self.repo)
+        self.assertEqual(self.waiting(), [])
+        with self.assertRaisesRegex(people.PeopleError, "already added"):
+            people.apply_suggestion("2026-12-12.md", line, self.repo)
+        self.assertEqual(people.parse(people.raw("mo", self.repo), "mo").list("Blocks"), [f"{S1}.1"])
+        ss, errs = people.all_suggestions(self.repo, None)
+        self.assertEqual((ss[0].fields["Action"], ss[0].statuses, errs), ("blocks", 1, []))
+        self.write(entry)
+        people.decline_suggestion("2026-12-12.md", line, self.repo)
+        self.assertEqual(self.waiting(), [])
+
 
 class Milestones(Base):
     def test_add_to_a_new_thread_and_decline(self):
@@ -74,6 +154,34 @@ class Milestones(Base):
         self.assertEqual([(m.date, m.title, m.steps) for m in th.milestones], [("2026-11-27", "A turning point", [f"{S1}.1"])])
         self.assertEqual(sg.milestone_pending(self.s), [])
         self.assertEqual(sg.waiting_files(self.repo, self.s), set())
+
+    def test_two_statuses(self):
+        d = milestones.home(self.s) / "suggestions"
+        d.mkdir(parents=True)
+        f = d / "2026-12-12.md"
+        doubled = lambda n, title: (f"## 2026-11-2{n} — {title}\nThread: Courage\nSteps: {S1}.{n}\nStatus: suggested\n"
+                                    f"What changed.\nStatus: suggested\n\n")
+        f.write_text("# Suggestions\n\n" + doubled(1, "One") + doubled(2, "Two"), encoding="utf-8")
+        self.assertEqual(sum("2 Status: lines" in e for e in milestones.check_all(self.s)), 2)
+        one = sg.milestone_pending(self.s)[0]
+        sg.add_milestone(self.s, f.name, one["line"])
+        self.assertEqual([m["title"] for m in sg.milestone_pending(self.s)], ["Two"])
+        with self.assertRaisesRegex(sg.SuggestionError, "added already"):
+            sg.add_milestone(self.s, f.name, one["line"])
+        sg.decline_milestone(self.s, f.name, sg.milestone_pending(self.s)[0]["line"])
+        self.assertEqual(sg.milestone_pending(self.s), [])
+        self.assertEqual(milestones.check_all(self.s), [])
+
+    def test_a_milestone_already_in_the_thread_is_left_out(self):
+        d = milestones.home(self.s) / "suggestions"
+        d.mkdir(parents=True)
+        text = f"# Suggestions\n\n## 2026-11-21 — One\nThread: Courage\nSteps: {S1}.1\nStatus: suggested\n"
+        for name in ("2026-12-11.md", "2026-12-12.md"):
+            (d / name).write_text(text, encoding="utf-8")
+            sg.add_milestone(self.s, name, 3)
+        th = milestones.parse((milestones.home(self.s) / "courage.md").read_text(encoding="utf-8"))
+        self.assertEqual([m.title for m in th.milestones], ["One"])
+        self.assertEqual(sg.milestone_pending(self.s), [])
 
 
 class Pipe(Base):

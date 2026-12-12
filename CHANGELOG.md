@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.3.6 — 2026-12-13
+
+- Dreaming: a suggestion card you added or declined no longer comes back. When a suggestion in a wrap-up's file had two `Status:` lines, Add said "Added." but the same card returned, and for profile lines and milestones each Add wrote them again. One suggestion is now one card, its first `Status:` line counts, and deciding it takes out any others, for profile lines, people and milestones.
+- Dreaming: Add leaves out what is already there: a profile line its section already has, or a milestone its thread has with the same date and title.
+- Memory system 0.6.19: `mem people check` reads the profile's suggestions too, and it and `mem milestones check` name any suggestion with more than one `Status:` line, so wrap-up fixes it before you see a card. The wrap-up skill says how a profile suggestion is written: one `Status:` line for each part, and the section's exact name as its heading. To bring this to a memory you already have, update it in the memory setup window.
+
 ## 3.3.5 — 2026-12-12
 
 - Modes: only what is ticked in the Claude Code manager is on. Claude Code loads any skill, command or plugin a mode's settings don't name, so one added after a mode was saved (or one that came with a new Claude Code) was on in it, in Work and in commands like `claude-m`. Work now names them in each mode as off until you tick them: when it starts, and while it runs whenever skills, commands, plugins or Claude Code change. Nothing a mode already says is changed, and a full session still has everything.
