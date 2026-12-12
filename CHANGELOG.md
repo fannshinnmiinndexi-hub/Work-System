@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.3.4 — 2026-12-12
+
+- Agent tools: `browser_inspect` no longer lists a compose form's other words (QQ Mail's Subject, Image, Font Size…) as To recipients with no address. It did once a recipient was entered and Subject had the focus, because QQ Mail then takes its To box away.
+
 ## 3.3.3 — 2026-12-12
 
 - Agent tools: `browser_inspect` lists the recipients of a message being written (`recipients`: To, Cc and Bcc, each with its address). The address comes from the chip's text, its attributes, or the page's own data when the chip shows only a name (QQ Mail's). When it can't be read, the address is `null` and `recipientsNote` says to check that recipient before sending; it never takes another address nearby, like the sender's, instead.

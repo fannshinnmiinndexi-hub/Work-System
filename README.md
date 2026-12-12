@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/fannshinnmiinndexi-hub/Work-System/releases/latest"><img alt="Version 3.3.3" src="https://img.shields.io/badge/version-3.3.3-d97757?style=flat-square"></a>
+  <a href="https://github.com/fannshinnmiinndexi-hub/Work-System/releases/latest"><img alt="Version 3.3.4" src="https://img.shields.io/badge/version-3.3.4-d97757?style=flat-square"></a>
   <img alt="Windows, 64-bit" src="https://img.shields.io/badge/Windows-x64-3b82c4?style=flat-square">
   <img alt="Android 8 or later" src="https://img.shields.io/badge/Android-8%2B-3a9f6b?style=flat-square">
   <a href="https://claude.com/claude-code"><img alt="Built with Claude Code" src="https://img.shields.io/badge/built%20with-Claude%20Code-d97757?style=flat-square"></a>
@@ -97,9 +97,9 @@ The window onto a Dreaming memory, a long-term memory for Claude Code, Codex and
 
 From the [latest release](https://github.com/fannshinnmiinndexi-hub/Work-System/releases/latest):
 
-- **Work-System-Setup-3.3.3-x64.exe** (557 MB): Work, Work Chat, MiniBrowser and Dreaming, with the memory system and its Python.
-- **Work-Remote-Setup-3.3.3-x64.exe** (128 MB): only for a PC that controls another one through Work Remote.
-- **Work-Chat-3.3.3.apk** (6 MB): Work Chat Android. Work also offers it to your phone from Work Chat › Settings › Remote.
+- **Work-System-Setup-3.3.4-x64.exe** (493 MB): Work, Work Chat, MiniBrowser and Dreaming, with the memory system and its Python.
+- **Work-Remote-Setup-3.3.4-x64.exe** (112 MB): only for a PC that controls another one through Work Remote.
+- **Work-Chat-3.3.4.apk** (6 MB): Work Chat Android. Work also offers it to your phone from Work Chat › Settings › Remote.
 
 Setup is per user and needs no administrator. It runs on 64-bit Windows; it is made and tested on Windows 11. Work Chat needs Claude Code, installed and signed in once. The phone app needs Android 8 or later.
 
@@ -135,7 +135,7 @@ One Electron host runs all three apps; each has its own window, icon and taskbar
 - `mcp/`: the native helper behind the agent tools
 - `scripts/` and `test/`: builds, and the tests
 
-3.3.3 passed 281 unit tests and the suites that drive what it changed (the agent tools, Work Chat, profiles, windows, launching, Work Remote and both installers) with throwaway data; the memory system and the task list are unchanged since 3.3.1, which passed all 29 suites. See [Build and test](docs/building.md).
+3.3.4 passed 281 unit tests and the suites that drive what it changed (the agent tools, profiles, windows, Work Remote and both installers) with throwaway data; the memory system and the task list are unchanged since 3.3.1, which passed all 29 suites. See [Build and test](docs/building.md).
 
 ## License
 

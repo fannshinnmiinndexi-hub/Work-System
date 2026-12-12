@@ -309,6 +309,12 @@ function pageAgent(a) {
   const FIELD = /^(to|cc|bcc|收件人|抄送|密送|抄送人|密送人)\s*[:：]?$/i;
   const NOT_RECIPIENT = /^(to|cc|bcc|收件人|抄送|密送|抄送人|密送人|send individually|分别发送|群发单显|add|添加|\+|[,;，；])\s*[:：]?$/i;
   const EDITABLE = 'input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=button]):not([type=submit]),textarea,[contenteditable=""],[contenteditable=true]';
+  const fieldKind = s => /^(bcc|密送)/i.test(s) ? 'bcc' : /^(cc|抄送)/i.test(s) ? 'cc' : 'to';
+  // A box named for Subject, or for another recipient field than this one.
+  const otherField = (e, name) => {
+    const own = label(e);
+    return /^(subject|主题|主旨)\s*[:：]?$/i.test(own) || (FIELD.test(own) && fieldKind(own) !== fieldKind(name));
+  };
   const recipients = () => {
     const out = [], rows = [];
     let mark = 0;
@@ -317,15 +323,24 @@ function pageAgent(a) {
       for (let n = walker.nextNode(); n; n = walker.nextNode()) {
         const name = clean(n.textContent), label = n.parentElement;
         if (!FIELD.test(name) || !label || !visible(label) || rows.some(r => r.contains(label))) continue;
+        const leavesOf = r => [...r.querySelectorAll('*')].filter(e => !e.matches(EDITABLE) && !e.closest(EDITABLE) && e !== label &&
+          visible(e) && clean(e.innerText) && ![...e.children].some(c => clean(c.innerText)) && !NOT_RECIPIENT.test(clean(e.innerText)));
         let row = label;
         for (let i = 0; i < 5 && row && !row.querySelector(EDITABLE); i++) row = row.parentElement;
-        if (!row?.querySelector(EDITABLE) || clean(row.innerText).length > 600) continue;
+        if (!row?.querySelector(EDITABLE)) continue;
+        // QQ Mail takes the To box away once its chip is made and Subject has the focus: the first box
+        // above is then another field's, and the row is the smallest part under it that holds a recipient.
+        if ([...row.querySelectorAll(EDITABLE)].some(e => otherField(e, name))) {
+          const form = row;
+          row = label.parentElement;
+          while (row && row !== form && !leavesOf(row).length) row = row.parentElement;
+          if (!row || row === form) continue;
+        }
+        if (clean(row.innerText).length > 600) continue;
         rows.push(row);
         const field = name.replace(/\s*[:：]$/, '');
         const list = [];
-        const leaves = [...row.querySelectorAll('*')].filter(e => !e.matches(EDITABLE) && !e.closest(EDITABLE) && e !== label &&
-          visible(e) && clean(e.innerText) && ![...e.children].some(c => clean(c.innerText)) && !NOT_RECIPIENT.test(clean(e.innerText)));
-        for (const leaf of leaves) {
+        for (const leaf of leavesOf(row)) {
           let chip = leaf;
           const shown = clean(leaf.innerText);
           while (chip.parentElement && chip.parentElement !== row && clean(chip.parentElement.innerText) === shown) chip = chip.parentElement;
