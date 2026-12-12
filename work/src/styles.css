@@ -363,7 +363,7 @@ label.ccm-item { cursor: pointer; }
 .ccm-file { display: flex; align-items: baseline; gap: 10px; min-height: 24px; }
 .ccm-file.bad .ccm-name, .ccm-file.bad .ccm-note { color: #c4332b; }
 body.dark .ccm-file.bad .ccm-name, body.dark .ccm-file.bad .ccm-note { color: #f0b0b0; }
-.ccm-sub .btn:disabled { opacity: .45; cursor: default; }
+.ccm-sub .btn:disabled, .ccm-box .btn:disabled { opacity: .45; cursor: default; }
 .ccm-edit-box { width: min(560px, calc(100vw - 40px)); }
 .ccm-edit-list { max-height: 50vh; overflow: auto; margin-top: 6px; }
 .ccm-edit-mode { padding: 6px 0; border-top: 1px solid var(--line); }

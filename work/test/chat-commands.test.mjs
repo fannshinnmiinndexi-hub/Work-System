@@ -50,7 +50,7 @@ test('skills, commands and plugins come from the folder’s .claude, ~/.claude a
   const cwd = path.join(home, 'project');
   const put = (file, text) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); };
   try {
-    put(path.join(home, '.claude', 'skills', 'diary', 'SKILL.md'), '---\nname: diary\ndescription: >\n  Write the day\'s diary\n  from the notes.\n---\nBody');
+    put(path.join(home, '.claude', 'skills', 'diary', 'SKILL.md'), '---\nname: Other Name\ndescription: >\n  Write the day\'s diary\n  from the notes.\n---\nBody');
     put(path.join(home, '.claude', 'skills', 'hidden', 'SKILL.md'), '---\nname: hidden\nuser-invocable: false\ndescription: x\n---\n');
     put(path.join(home, '.claude', 'skills', 'nofile', 'README.md'), 'no SKILL.md here');
     put(path.join(home, '.claude', 'commands', 'git', 'commit.md'), '# Commit the staged changes\n\nDo it.');
@@ -96,4 +96,21 @@ test('what a mode turns off leaves the "/" list: its skills set off, and plugins
   assert.equal(off.has('equity-research:earnings'), true, 'its plugin is off');
   assert.equal(off.has('context-meter:x'), false);
   assert.equal(off.has('model'), false);
+});
+
+test('a skill, command or plugin newer than the ticks is off in a mode, on in a full session', async () => {
+  const { commandsOff } = await import('../src/chat/commands.js');
+  const catalog = { plugins: [{ id: 'known@x' }, { id: 'other@x' }] };
+  const lite = { preset: 'lite', skills: { summarize: 'on', diary: 'user', dream: 'off' }, plugins: ['known@x'] };
+  const off = commandsOff(lite, catalog, { id: 'lite', skills: lite.skills });
+  const has = (o, list) => list.map(([name, source]) => o.has(name, source));
+  assert.deepEqual(has(off, [['summarize', 'user'], ['diary', 'user'], ['dream', 'user']]), [false, false, true]);
+  assert.deepEqual(has(off, [['claude-duet', 'user'], ['git:commit', 'user'], ['here', 'project']]), [true, true, true], 'not in the ticks: new');
+  assert.deepEqual(has(off, [['known:go', 'plugin'], ['other:go', 'plugin'], ['fresh:go', 'plugin']]), [false, true, true]);
+  assert.equal(off.has('compact', 'claude'), false, 'Claude Code’s own commands stay');
+  const full = { id: 'full', skills: { summarize: 'on' } };
+  const all = commandsOff({ preset: 'full', skills: { summarize: 'on' }, plugins: ['known@x'] }, catalog, full);
+  assert.deepEqual(has(all, [['claude-duet', 'user'], ['fresh:go', 'plugin'], ['other:go', 'plugin']]), [false, false, true]);
+  const changed = commandsOff({ preset: 'full', skills: { summarize: 'off' }, plugins: [] }, catalog, full);
+  assert.equal(changed.has('claude-duet', 'user'), true, 'Full’s ticks changed: her own choice, nothing new added');
 });

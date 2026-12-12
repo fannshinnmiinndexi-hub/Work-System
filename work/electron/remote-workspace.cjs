@@ -24,7 +24,7 @@ const COMPATIBLE = new Set([
   // Chat: Claude Code, its conversations, settings, plugins and modes are the host's.
   'chat:list', 'chat:read', 'chat:usage', 'chat:commands', 'chat:settings', 'chat:plugins', 'chat:plugins-available',
   'chat:plugin', 'chat:servers', 'chat:server', 'chat:image', 'chat:keep-awake', 'chat:profile', 'chat:set-profile',
-  'claude-manager:load', 'claude-manager:save', 'claude-manager:create-prompt', 'claude-manager:commands',
+  'claude-manager:load', 'claude-manager:save', 'claude-manager:replace', 'claude-manager:create-prompt', 'claude-manager:commands',
   'claude-manager:create-command', 'claude-manager:rename-mode', 'claude-manager:delete-mode',
   'claude-manager:rename-command', 'claude-manager:delete-command', 'claude-manager:launch',
   // Claude's browser tools: the host's, where Claude runs. (Computer use, Dreaming and MiniBrowser

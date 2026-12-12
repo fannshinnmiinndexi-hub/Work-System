@@ -240,7 +240,8 @@ function createChatSessions({ home }) {
         if (md === null) continue;
         const { meta } = frontmatter(md);
         if (meta['user-invocable'] === 'false') continue;
-        add({ name: prefix + (meta.name || skill), hint: meta['argument-hint'] || '', desc: meta.description || '', source, plugin, kind: 'skill' });
+        // Claude Code calls a skill by its folder's name, whatever its front matter says.
+        add({ name: prefix + (plugin && meta.name || skill), hint: meta['argument-hint'] || '', desc: meta.description || '', source, plugin, kind: 'skill' });
       }
       // Commands: .md files, those in subfolders named "folder:name".
       const walk = (sub, depth) => {

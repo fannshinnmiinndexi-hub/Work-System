@@ -40,6 +40,7 @@ function checkName(name) {
   return name;
 }
 const cliSkill = v => v === 'user-invocable-only' ? 'user' : v === 'off' ? 'off' : 'on';
+const skillGroup = id => id.startsWith('anthropic-skills:') ? 'Anthropic' : id.includes(':') ? id.split(':')[0] : 'Bundled';
 const ps = s => "'" + s.replaceAll("'", "''") + "'";
 const cmdPath = s => '"' + s.replaceAll('%', '%%') + '"';
 const fingerprint = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -98,6 +99,7 @@ function createManager({ workData, home = os.homedir(), modes = path.join(home, 
   commandDir = path.join(home, '.local', 'bin'), userSettings = path.join(home, '.claude', 'settings.json'),
   userConfig = path.join(home, '.claude.json'), skillDir = path.join(home, '.claude', 'skills'),
   installedPlugins = path.join(home, '.claude', 'plugins', 'installed_plugins.json'),
+  slashDir = path.join(home, '.claude', 'commands'),
   accountDir = path.join(home, '.claudee'), trashItem, env = process.env, readOnly = false, probeTools = askClaudeCode } = {}) {
   // Shipped defaults stay in the app. The sidecar owns custom modes and only the commands we write.
   const manifest = path.join(modes, 'manager-modes.json');
@@ -158,12 +160,12 @@ function createManager({ workData, home = os.homedir(), modes = path.join(home, 
     if (!m || typeof m !== 'object' || !Array.isArray(m.tools) || !Array.isArray(m.mcp ?? [])) throw new Error('Invalid mode: ' + m?.id);
     return { id: checkName(m.id), tools: m.tools.map(String), mcp: (m.mcp || []).map(rel),
       ...(m.optionalMcp ? { optionalMcp: Object.fromEntries(Object.entries(object(m.optionalMcp)).map(([k, v]) => [k, rel(v)])) } : {}),
-      settings: rel(m.settings), prompt: rel(m.prompt), script: rel(m.script) };
+      settings: rel(m.settings), prompt: rel(m.prompt), script: rel(m.script), ...(m.synced === true ? { synced: true } : {}) };
   }
   const modeDefs = index => [...defaults.modes, ...index.lean];
 
-  // Claude Code's tools: what it reports at start (asked once per claude.exe, in the background;
-  // kept in Work's data), and from Work's list the ones it reports only in an interactive session
+  // Claude Code's tools and its bundled skills: what it reports at start (asked once per claude.exe, in
+  // the background; kept in Work's data), and from Work's list the ones it reports only in an interactive session
   // (AskUserQuestion, plan mode, Bash on Windows…), so a tool that comes with a new Claude Code shows
   // without a new Work.
   const toolCache = path.join(workData || home, 'claude-manager', 'tools.json');
@@ -172,21 +174,24 @@ function createManager({ workData, home = os.homedir(), modes = path.join(home, 
     const file = path.join(commandDir, 'claude.exe');
     try { const s = fs.statSync(file); return { file, key: s.size + ':' + s.mtimeMs }; } catch { return null; }
   }
-  function toolList() {
+  function reportedBy() {
     const exe = claudeExe();
     const cached = readJson(toolCache, null);
-    const reported = exe && cached?.key === exe.key && Array.isArray(cached.tools) ? cached.tools : null;
-    if (exe && !reported && !probing && !readOnly) {
-      probing = Promise.resolve().then(() => probeTools(exe.file, env)).then(list => {
-        if (!Array.isArray(list) || !list.length) return;
+    const known = exe && cached?.key === exe.key && Array.isArray(cached.tools) && Array.isArray(cached.skills) ? cached : null;
+    if (exe && !known && !probing && !readOnly) {
+      probing = Promise.resolve().then(() => probeTools(exe.file, env)).then(({ tools, skills }) => {
+        if (!Array.isArray(tools) || !tools.length) return;
         fs.mkdirSync(path.dirname(toolCache), { recursive: true });
-        fs.writeFileSync(toolCache, json({ key: exe.key, tools: list }));
-      }).catch(() => {}).finally(() => { probing = null; });
+        fs.writeFileSync(toolCache, json({ key: exe.key, tools, skills: Array.isArray(skills) ? skills : [] }));
+      }).catch(() => {}).finally(() => { probing = null; syncSoon?.(); });
     }
+    return known;
+  }
+  function toolList(reported) {
     if (!reported) return builtinTools;
     const known = new Map(builtinTools.map(t => [t.id, t]));
     const names = new Set([...builtinTools.map(t => t.id),
-      ...reported.map(id => (id === 'Task' ? 'Agent' : id)).filter(id => /^[A-Za-z][A-Za-z0-9_]*$/.test(id))]);
+      ...reported.tools.map(id => (id === 'Task' ? 'Agent' : id)).filter(id => /^[A-Za-z][A-Za-z0-9_]*$/.test(id))]);
     return [...names].sort((a, b) => a.localeCompare(b)).map(id => known.get(id) || { id, note: 'Reported by Claude Code' });
   }
   const toolsReady = () => probing || Promise.resolve();
@@ -249,7 +254,8 @@ function createManager({ workData, home = os.homedir(), modes = path.join(home, 
     if (user.claudeInChromeDefaultEnabled === true) normalMcp.add('chrome');
     if (env.ENABLE_CLAUDEAI_MCP_SERVERS !== 'false') normalMcp.add('connectors');
 
-    const tools = toolList();
+    const reported = reportedBy();
+    const tools = toolList(reported);
     const global = readJson(userSettings);
     const installed = object(readJson(installedPlugins).plugins);
     const lean = modeDefs(index).filter(m => !m.inherit && exists(local(m.settings)) && exists(local(m.prompt))).map(m => ({
@@ -269,6 +275,19 @@ function createManager({ workData, home = os.homedir(), modes = path.join(home, 
     };
     addSkills(skillDir, 'Yours');
     if (cwd) addSkills(path.join(cwd, '.claude', 'skills'), 'Project');
+    // The account's skills, as Claude Code keeps them: skills/synced/<account>/<name>.
+    for (const account of entries(path.join(skillDir, 'synced'))) addSkills(path.join(skillDir, 'synced', account), 'Anthropic', 'anthropic-skills:');
+    // Slash commands written as .md files ("git/commit.md" is git:commit): skillOverrides turns them
+    // off by name, as it does skills.
+    const addCommands = (dir, group, prefix = '', depth = 0) => {
+      for (const name of entries(dir)) {
+        const id = prefix + name.replace(/\.md$/, '');
+        if (name.endsWith('.md')) { if (!skills.has(id)) skills.set(id, { id, group }); }
+        else if (depth < 2 && !name.startsWith('.')) addCommands(path.join(dir, name), group, prefix + name + ':', depth + 1);
+      }
+    };
+    addCommands(slashDir, 'Your commands');
+    if (cwd && path.resolve(cwd) !== path.resolve(home)) addCommands(path.join(cwd, '.claude', 'commands'), 'Project commands');
     for (const [id, installs] of Object.entries(installed)) {
       const root = id.split('@')[0];
       for (const { installPath } of Array.isArray(installs) ? installs : []) {
@@ -279,9 +298,10 @@ function createManager({ workData, home = os.homedir(), modes = path.join(home, 
     }
     for (const settings of [global, ...lean.map(m => m.settingsData)]) {
       for (const id of Object.keys(object(settings.skillOverrides))) if (!skills.has(id)) {
-        skills.set(id, { id, group: id.startsWith('anthropic-skills:') ? 'Anthropic' : id.includes(':') ? id.split(':')[0] : 'Bundled' });
+        skills.set(id, { id, group: skillGroup(id) });
       }
     }
+    for (const id of reported?.skills || []) if (typeof id === 'string' && !skills.has(id)) skills.set(id, { id, group: skillGroup(id) });
     const prompts = [{ id: 'full', label: "Claude Code's own (full)" }];
     for (const mode of lean) prompts.push({ id: mode.id, label: mode.id, path: mode.prompt });
     for (const dir of entries(modes)) {
@@ -289,11 +309,14 @@ function createManager({ workData, home = os.homedir(), modes = path.join(home, 
       const file = path.join(dir, 'system-prompt.md');
       if (exists(local(file))) prompts.push({ id: dir, label: dir, path: file });
     }
-    const pluginState = s => plugins.filter(({ id }) => s.enabledPlugins?.[id] ?? global.enabledPlugins?.[id]).map(p => p.id);
-    const skillState = s => Object.fromEntries([...skills.values()].map(({ id, group, plugin }) => [
+    // synced: a mode whose settings name everything there was (syncModes), so what they don't name is
+    // new since, and off until she ticks it.
+    const pluginOn = (s, id, synced) => s.enabledPlugins?.[id] ?? (synced ? false : global.enabledPlugins?.[id]);
+    const pluginState = (s, synced) => plugins.filter(({ id }) => pluginOn(s, id, synced)).map(p => p.id);
+    const skillState = (s, synced) => Object.fromEntries([...skills.values()].map(({ id, group, plugin }) => [
       id, ((s.disableBundledSkills ?? global.disableBundledSkills) && group === 'Bundled')
-        || (plugin && !(s.enabledPlugins?.[plugin] ?? global.enabledPlugins?.[plugin])) ? 'off'
-        : cliSkill(s.skillOverrides?.[id] ?? global.skillOverrides?.[id]),
+        || (plugin && !pluginOn(s, plugin, synced)) ? 'off'
+        : cliSkill(s.skillOverrides?.[id] ?? (synced ? 'off' : global.skillOverrides?.[id])),
     ]));
     const presets = [
       { id: 'full', label: defaults.modes.find(m => m.inherit).label, tools: '*', mcp: [...normalMcp],
@@ -302,7 +325,7 @@ function createManager({ workData, home = os.homedir(), modes = path.join(home, 
         id: m.id, label: m.id, tools: m.tools,
         mcp: [...new Set([...m.mcp, ...Object.entries(m.optionalMcp || {}).filter(([key]) => env[key] === '1').map(([, rel]) => rel)]
           .flatMap(rel => modeFiles.get(rel)))],
-        plugins: pluginState(m.settingsData), skills: skillState(m.settingsData), prompt: m.id,
+        plugins: pluginState(m.settingsData, m.synced), skills: skillState(m.settingsData, m.synced), prompt: m.id,
       })),
     ];
     for (const p of records) {
@@ -339,14 +362,16 @@ function createManager({ workData, home = os.homedir(), modes = path.join(home, 
     const record = records.find(p => p.id === raw.preset);
     const tools = select('tools', catalog.tools), mcp = select('mcp', catalog.mcp), plugins = select('plugins', catalog.plugins);
     const input = object(raw.skills);
+    const full = base?.id === 'full';
+    // A skill newer than the ticks is off, unless they are a full session's as it is.
+    const follows = (full || record?.inheritSettings) && Object.entries(input).every(([id, s]) => !has(base.skills, id) || base.skills[id] === s);
     const skills = Object.fromEntries(catalog.skills.map(({ id }) => {
-      const state = has(input, id) ? input[id] : 'off';
+      const state = has(input, id) ? input[id] : follows ? base.skills[id] : 'off';
       if (!has(states, state)) throw new Error('Invalid skill state.');
       return [id, state];
     }));
     const model = raw.model ?? 'Default', prompt = catalog.prompts.find(p => p.id === raw.prompt);
     if (!models.includes(model) || !prompt) throw new Error('Invalid model or prompt.');
-    const full = base?.id === 'full';
     return { tools, mcp, plugins, skills, model, prompt: prompt.id, deepseek: raw.deepseek === true,
       inheritTools: !!((full || record?.inheritTools) && sameSet(tools, catalog.tools.map(t => t.id))),
       inheritMcp: !!((full || record?.inheritMcp) && sameSet(mcp, base.mcp)),
@@ -372,18 +397,25 @@ function createManager({ workData, home = os.homedir(), modes = path.join(home, 
       prompt: p.prompt, model: p.model || raw.model || 'Default' };
   }
 
+  // Claude Code loads any skill, command or plugin its settings don't name, so a mode's name them all.
+  // What they name already stays as it is, in its order.
+  const filled = (settings, ticked) => ({ ...settings,
+    enabledPlugins: { ...settings.enabledPlugins, ...ticked.enabledPlugins, ...settings.enabledPlugins },
+    skillOverrides: { ...settings.skillOverrides, ...ticked.skillOverrides, ...settings.skillOverrides } });
+
   function filesFor(config, data, dir, preset, persistent = false, write = writeNew) {
     const settings = config.inheritSettings ? undefined : path.join(dir, 'settings.json');
     const lean = data.lean.find(m => m.id === preset);
     const base = data.presets.find(p => p.id === preset);
     const baseSettings = lean && sameSet(config.plugins, base.plugins)
       && Object.entries(config.skills).every(([id, state]) => base.skills[id] === state);
-    // A stock lean mode keeps its exact settings when neither of these groups was changed.
-    if (settings) write(settings, json(baseSettings ? lean.settingsData : {
+    const ticked = {
       enabledPlugins: Object.fromEntries(data.catalog.plugins.map(({ id }) => [id, config.plugins.includes(id)])),
       disableBundledSkills: !data.catalog.skills.some(({ id, group }) => group === 'Bundled' && config.skills[id] !== 'off'),
       skillOverrides: Object.fromEntries(Object.entries(config.skills).map(([id, state]) => [id, states[state]])),
-    }));
+    };
+    // A lean mode keeps its own settings when neither of these groups was changed, with what they don't name added.
+    if (settings) write(settings, json(baseSettings ? filled(lean.settingsData, ticked) : ticked));
     const servers = config.inheritMcp ? [] : config.mcp.filter(id => !special.includes(id));
     const modeSources = lean ? [...lean.mcp, ...Object.values(lean.optionalMcp || {})] : preset ? [path.join(preset, 'mcp.json')] : [];
     const originalFiles = modeSources.filter(rel => data.modeFiles.get(rel)?.length
@@ -407,6 +439,8 @@ function createManager({ workData, home = os.homedir(), modes = path.join(home, 
   function prepareLaunch(raw, cwd, alertHelper, session) {
     const data = snapshot(cwd);
     let config;
+    // A saved mode from Chat: as it is now, not as it was when Chat loaded it.
+    if (session && raw.saved === true) raw = current(raw, data);
     try { config = normalize(raw, data); }
     catch (error) {
       if (!session || !/^Invalid or stale /.test(error.message)) throw error;
@@ -541,6 +575,131 @@ function createManager({ workData, home = os.homedir(), modes = path.join(home, 
       throw err;
     }
     return load(cwd);
+  }
+
+  // Puts these ticks in place of a mode of hers (the manager's Replace…). The mode keeps its name, folder
+  // and commands; only files that say something else now are written, so a launcher she edited by hand
+  // stays, and one whose command line changes keeps her lines around it. The folder as it was goes to
+  // the Recycle Bin first.
+  const launcherFlags = /^if \(\$env:ANTHROPIC_BASE_URL -match [^\n]*\n[\s\S]*?^\} else \{\r?\n[\s\S]*?^\}[ \t]*\r?$/m;
+  async function replaceMode(raw, cwd) {
+    const index = readManifest();
+    const mode = customMode(index, raw.id);
+    const { id } = mode;
+    const data = snapshot(cwd, index);
+    const config = normalize(raw, data);
+    const dir = local(id), settingsFile = path.join(dir, 'settings.json'), mcpFile = path.join(dir, 'mcp.json');
+    const ownPrompt = path.join(dir, promptFile), script = path.join(dir, modeScript(id));
+    const isLean = index.lean.includes(mode);
+    if (isLean && [[mode.settings, settingsFile], [mode.prompt, ownPrompt], [mode.script, script]].some(([rel, file]) => path.resolve(local(rel)) !== path.resolve(file))) {
+      throw new Error('This mode uses files outside its folder. Save the ticks as a new mode instead.');
+    }
+    const writes = new Map();
+    const files = filesFor(config, data, dir, raw.preset, true, (file, bytes) => writes.set(file, bytes));
+    if (writes.has(settingsFile)) writes.set(settingsFile, json({ ...readJson(settingsFile), ...JSON.parse(writes.get(settingsFile)) }));
+    if (files.prompt && path.resolve(files.prompt) !== path.resolve(ownPrompt)) writes.set(ownPrompt, fs.readFileSync(files.prompt));
+    if (files.prompt) files.prompt = ownPrompt;
+
+    const base = data.presets.find(p => p.id === id);
+    const onlySettings = isLean && sameSet(config.tools, base.tools) && sameSet(config.mcp, base.mcp) && config.prompt === id
+      && config.model === 'Default' && !config.deepseek && !config.inheritSettings;
+    if (onlySettings) {
+      for (const file of [...writes.keys()]) if (file !== settingsFile) writes.delete(file);
+      mode.synced = true;
+    } else {
+      const launchers = (c, f) => [false, true].map(deepseek => buildLaunch({ ...c, deepseek }, f));
+      const now = launchers(config, files);
+      const before = !isLean && launchers(mode, { settings: mode.inheritSettings ? undefined : settingsFile,
+        mcp: !mode.inheritMcp && mode.mcp.some(x => !special.includes(x)) ? [mcpFile] : [], prompt: mode.prompt === 'full' ? undefined : ownPrompt });
+      if (!exists(script) || JSON.stringify(before) !== JSON.stringify(now)) {
+        const fresh = '\uFEFF' + powershell(...now);
+        const old = exists(script) && !isLean ? fs.readFileSync(script, 'utf8') : '';
+        writes.set(script, launcherFlags.test(old) ? old.replace(launcherFlags, () => launcherFlags.exec(fresh)[0]) : fresh);
+      }
+      const record = { ...config, prompt: files.prompt ? id : 'full', id, label: id };
+      if (isLean) { index.lean.splice(index.lean.indexOf(mode), 1); index.saved.push(record); }
+      else index.saved[index.saved.indexOf(mode)] = record;
+    }
+
+    const old = new Map([...writes.keys()].filter(exists).map(file => [file, fs.readFileSync(file)]));
+    const same = (file, bytes) => old.has(file) && (old.get(file).equals(Buffer.from(bytes))
+      || (file.endsWith('.json') && JSON.stringify(readJson(file)) === JSON.stringify(JSON.parse(bytes))));
+    const stamp = new Date().toISOString().slice(0, 23).replace(/\D/g, '');
+    const copy = local(id + '-replaced-' + stamp);
+    fs.cpSync(dir, copy, { recursive: true, errorOnExist: true, force: false });
+    try { await recycle(copy); }
+    catch (error) { fs.rmSync(copy, { recursive: true, force: true }); throw error; }
+    transaction(tx => {
+      for (const [file, bytes] of writes) {
+        if (same(file, bytes)) continue;
+        if (old.has(file)) tx.replace(file, old.get(file), bytes); else tx.create(file, bytes);
+      }
+      publish(index);
+    });
+    return load(cwd);
+  }
+
+  // Skills, commands and plugins added since a mode was saved: named in its settings as not ticked, so its
+  // commands (claude-m…) and Work's launches leave them out as the manager shows. Nothing a mode's
+  // settings already name is changed. A mode from her own folder (lean) first gets what it loads now
+  // written down as it is; what comes after that is new. True when something was written.
+  function syncModes() {
+    const index = readManifest();
+    const { presets, lean, catalog } = snapshot(undefined, index);
+    let changed = false;
+    transaction(tx => {
+      const fill = (file, p) => {
+        if (!exists(file)) return;
+        const before = fs.readFileSync(file), settings = readJson(file);
+        const ticked = {
+          enabledPlugins: Object.fromEntries(catalog.plugins.map(({ id }) => [id, p.plugins.includes(id)])),
+          skillOverrides: Object.fromEntries(catalog.skills.map(({ id }) => [id, states[p.skills?.[id]] || 'off'])),
+        };
+        const missing = key => Object.keys(ticked[key]).some(id => !has(object(settings[key]), id));
+        if (!missing('enabledPlugins') && !missing('skillOverrides')) return;
+        tx.replace(file, before, json(filled(settings, ticked)));
+        changed = true;
+      };
+      for (const p of index.saved) if (!p.inheritSettings) fill(path.join(local(p.id), 'settings.json'), p);
+      let first = false;
+      for (const { id, settings } of lean) {
+        fill(local(settings), presets.find(p => p.id === id));
+        const mode = index.lean.find(m => m.id === id);
+        if (!mode.synced) { mode.synced = true; first = true; }
+      }
+      if (first) { publish(index); changed = true; }
+    });
+    return changed;
+  }
+
+  // Work keeps the modes in sync while it runs: at its start, and when skills, commands, plugins or
+  // Claude Code change. syncSoon is set only then (never in a preview or a test's manager).
+  let syncSoon = null;
+  function keepInSync({ wait = 1500, warn = console.warn } = {}) {
+    if (readOnly || syncSoon) return () => {};
+    let timer = null;
+    const watchers = new Map();
+    const watch = (dir, recursive, wanted) => {
+      if (watchers.has(dir) || !exists(dir)) return;
+      try {
+        const w = fs.watch(dir, { recursive, persistent: false }, (_e, name) => { if (!wanted || !name || wanted.includes(name)) syncSoon?.(); });
+        w.on('error', () => { w.close(); watchers.delete(dir); });
+        watchers.set(dir, w);
+      } catch (error) { warn('Claude Code modes: ' + error.message); }
+    };
+    const run = () => {
+      timer = null;
+      watch(path.dirname(slashDir), false, [path.basename(slashDir), path.basename(skillDir), 'plugins', 'settings.json']);
+      watch(skillDir, true);
+      watch(slashDir, true);
+      watch(path.dirname(installedPlugins), false, [path.basename(installedPlugins)]);
+      if (mutating || probing) return syncSoon(); // after it
+      try { mutate(syncModes); } catch (error) { warn('Claude Code modes not synced: ' + error.message); }
+    };
+    syncSoon = () => { clearTimeout(timer); timer = setTimeout(run, wait); timer.unref?.(); };
+    reportedBy(); // asks a new Claude Code for its skills first
+    syncSoon();
+    return () => { clearTimeout(timer); syncSoon = null; for (const w of watchers.values()) w.close(); watchers.clear(); };
   }
 
   function commands() {
@@ -735,12 +894,13 @@ function createManager({ workData, home = os.homedir(), modes = path.join(home, 
   }
 
   const write = fn => (...args) => mutate(() => fn(...args));
-  return { load, prepareLaunch, commands, hasDeepSeek: () => exists(deepseekShim), createPrompt: write(createPrompt), savePreset: write(savePreset), createCommand: write(createCommand),
+  return { load, prepareLaunch, commands, keepInSync, syncModes: write(syncModes), replaceMode: write(replaceMode), hasDeepSeek: () => exists(deepseekShim), createPrompt: write(createPrompt), savePreset: write(savePreset), createCommand: write(createCommand),
     renameMode: write(renameMode), renameCommand: write(renameCommand), toolsReady,
     deleteMode: write(deleteMode), deleteCommand: write(deleteCommand) };
 }
 
-// What Claude Code says it has: its start-up message (print mode, stream-json) lists its tools. It's
+// What Claude Code says it has: its start-up message (print mode, stream-json) lists its tools and its
+// bundled skills ({ tools, skills }). It's
 // pointed at an address that doesn't answer, so nothing reaches Anthropic; with no settings (so no hooks
 // run), no MCP servers and no session saved; stopped once it has said.
 function askClaudeCode(exe, env = process.env, ms = 30000) {
@@ -766,7 +926,9 @@ function askClaudeCode(exe, env = process.env, ms = 30000) {
         const line = out.slice(0, i); out = out.slice(i + 1);
         try {
           const m = JSON.parse(line);
-          if (m.type === 'system' && m.subtype === 'init' && Array.isArray(m.tools)) return end(null, m.tools.filter(t => typeof t === 'string' && !t.startsWith('mcp__')));
+          if (m.type === 'system' && m.subtype === 'init' && Array.isArray(m.tools)) {
+            return end(null, { tools: m.tools.filter(t => typeof t === 'string' && !t.startsWith('mcp__')), skills: (m.skills || []).filter(s => typeof s === 'string') });
+          }
         } catch {}
       }
     });

@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.3.5 — 2026-12-12
+
+- Modes: only what is ticked in the Claude Code manager is on. Claude Code loads any skill, command or plugin a mode's settings don't name, so one added after a mode was saved (or one that came with a new Claude Code) was on in it, in Work and in commands like `claude-m`. Work now names them in each mode as off until you tick them: when it starts, and while it runs whenever skills, commands, plugins or Claude Code change. Nothing a mode already says is changed, and a full session still has everything.
+- Claude Code manager: slash commands written as `.md` files (`.claude/commands`) are listed under Skills, to turn on or off like a skill, and so are the skills Claude Code itself brings and those of your Claude account.
+- Work Chat: the "/" list offers only what the conversation's mode has on, new skills and commands too. An older conversation picked up again follows its own mode, not the one picked for new ones.
+- Claude Code manager: **Replace…** puts the ticks in place of the mode they started from, after showing what changes; from a full session, it asks which mode. The mode keeps its name, commands and any lines you added to its launcher, and the mode as it was goes to the Recycle Bin. It stands where Cancel was: Esc or a click beside the window closes it.
+
 ## 3.3.4 — 2026-12-12
 
 - Agent tools: `browser_inspect` no longer lists a compose form's other words (QQ Mail's Subject, Image, Font Size…) as To recipients with no address. It did once a recipient was entered and Subject had the focus, because QQ Mail then takes its To box away.

@@ -2282,7 +2282,8 @@ export class ChatView {
     if (!S.config && !S.mode && (resume || S.started || S.forkFrom)) S.mode = this.keptMode(S.forkFrom || S.id) || 'full';
     const { preset, config } = S.config ? { preset: { id: 'custom', label: 'custom' }, config: S.config } : await this.modeFor(S.mode);
     // The mode it starts in is its own from now on: a later pick on the start page is for new conversations only.
-    if (!S.config && preset.id !== 'custom') { S.mode = preset.id; S.cmdOff = null; this.keepMode(S.id, preset.id); }
+    if (!S.config && preset.id !== 'custom') { S.mode = preset.id; this.keepMode(S.id, preset.id); }
+    S.cmdOff = this.modes ? this.offOf(config) : null; // what this Claude Code starts without
     const permission = S.pending.permission || (resume || S.started || S.forkFrom ? this.resumePermission(S) : '') || undefined;
     // Its own folder, kept when the window moves on to another (folderMenu): from its transcript, or
     // the window's when it first starts.
@@ -5196,8 +5197,13 @@ export class ChatView {
   }
 
   async loadCommands() {
-    const at = Date.now(), account = this.settings.account;
+    const at = Date.now(), account = this.settings.account, away = this.away;
     this.diskCommands = { at, list: this.diskCommands?.list || [] };
+    // The modes with them: a mode changed since, in this window or another.
+    try {
+      const modes = await window.cw.claudeManager.load();
+      if (away === this.away) { this.modes = modes; this.forgetOff(); }
+    } catch { /* those loaded before stay */ }
     try {
       const list = await window.cw.chat.commands?.(account);
       if (Array.isArray(list) && account === this.settings.account) this.diskCommands = { at, list };
@@ -5221,8 +5227,21 @@ export class ChatView {
     const off = this.offIn(ta.session || S); // a side chat's box: the side chat (its parent's mode)
     const seen = new Set();
     return [...own, ...CLAUDE_COMMANDS, ...disk.filter((c) => c.source !== 'plugin'), ...disk.filter((c) => c.source === 'plugin')]
-      .filter((c) => !seen.has(c.name) && seen.add(c.name) && (c.source === 'chat' || !off.has(c.name.toLowerCase())));
+      .filter((c) => !seen.has(c.name) && seen.add(c.name) && (c.source === 'chat' || !off.has(c.name.toLowerCase(), c.source)));
   }
+
+  // The manager saved, replaced, renamed or deleted a mode: the "/" list and the next launch take it as it is now.
+  modesChanged(modes) {
+    this.modes = modes;
+    this.forgetOff();
+    for (const ta of this.boxes || []) ta.paintSlash?.();
+    this.renderStatus();
+  }
+
+  // A running Claude Code keeps what it started with (launch); the others follow their mode.
+  forgetOff() { for (const S of this.sessions.values()) if (!this.isLive(S)) S.cmdOff = null; }
+
+  offOf(config) { return commandsOff(config, this.modes.catalog, this.modes.presets.find((p) => p.id === config.preset)); }
 
   // What the conversation's mode turns off (commandsOff), or the next new one's on the start page.
   // Its launch config when it has one, else its mode's; read once the modes are loaded (then the
@@ -5235,13 +5254,13 @@ export class ChatView {
       return none;
     }
     const { catalog, presets } = this.modes;
-    const config = S?.config || this.choice.config || (() => {
-      const id = S ? S.mode : this.choice.mode;
+    const config = (S ? S.config : this.choice.config) || (() => {
+      const id = S ? S.mode || (S.started ? this.keptMode(S.id) || 'full' : '') : this.choice.mode; // as launch() picks it
       const p = presets.find((x) => x.id === id) || presets.find((x) => x.id === this.settings.mode) || presets.find((x) => x.id === 'full') || presets[0];
       return p ? presetConfig(p, catalog) : null;
     })();
     if (!config) return none;
-    const off = commandsOff(config, catalog);
+    const off = this.offOf(config);
     if (S) S.cmdOff = off;
     return off;
   }

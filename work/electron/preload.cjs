@@ -107,6 +107,7 @@ contextBridge.exposeInMainWorld('cw', {
     load: () => ipcRenderer.invoke('claude-manager:load'),
     launch: (config, size, session) => ipcRenderer.invoke('claude-manager:launch', config, size, session),
     savePreset: (preset) => ipcRenderer.invoke('claude-manager:save', preset),
+    replaceMode: (preset) => ipcRenderer.invoke('claude-manager:replace', preset),
     createPrompt: (request) => ipcRenderer.invoke('claude-manager:create-prompt', request),
     commands: () => ipcRenderer.invoke('claude-manager:commands'),
     createCommand: (request) => ipcRenderer.invoke('claude-manager:create-command', request),

@@ -46,7 +46,7 @@ const ACCOUNT_CHANGED = 4001;
 const PASS = new Set([
   'chat:list', 'chat:read', 'chat:usage', 'chat:commands', 'chat:settings', 'chat:plugins', 'chat:plugins-available',
   'chat:plugin', 'chat:servers', 'chat:server', 'chat:profile', 'chat:set-profile',
-  'claude-manager:load', 'claude-manager:save', 'claude-manager:create-prompt', 'claude-manager:commands',
+  'claude-manager:load', 'claude-manager:save', 'claude-manager:replace', 'claude-manager:create-prompt', 'claude-manager:commands',
   'claude-manager:create-command', 'claude-manager:rename-mode', 'claude-manager:delete-mode',
   'claude-manager:rename-command', 'claude-manager:delete-command',
   'pty:attach', 'pty:alive', 'pty:write', 'pty:kill',
@@ -57,7 +57,7 @@ const PASS = new Set([
 // settings, the .dreaming above with Chat's profile, a dev server's own command).
 const BEYOND = new Set([
   'chat:plugin', 'chat:server', 'chat:set-profile',
-  'claude-manager:save', 'claude-manager:create-prompt', 'claude-manager:create-command', 'claude-manager:rename-mode',
+  'claude-manager:save', 'claude-manager:replace', 'claude-manager:create-prompt', 'claude-manager:create-command', 'claude-manager:rename-mode',
   'claude-manager:delete-mode', 'claude-manager:rename-command', 'claude-manager:delete-command',
   'servers:start', 'servers:ensure-file',
 ]);
