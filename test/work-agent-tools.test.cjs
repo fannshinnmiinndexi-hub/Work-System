@@ -60,6 +60,14 @@ const PAGES = {
       Object.defineProperty(document.getElementById('vue-chip'), '__vueParentComponent',
         { value: { props: { item: { name: 'Bob', address: 'bob@example.com', from: 'me@example.com' } } }, enumerable: false });
     </script>`,
+  // The same once Subject has the focus: QQ Mail takes the To box away, so the nearest box is
+  // Subject's, in the form that holds the toolbar too. Cc is a row of its own here.
+  '/written': `<title>Written</title>
+    <div class="form"><div class="row"><span>To</span><div><span data-addr="ann@example.com">Ann</span></div>
+      <span role="button">Bcc</span></div>
+    <div class="row"><span>Cc</span><div><span>Carol</span></div></div>
+    <div class="row"><span>Subject</span><input aria-label="Subject"></div>
+    <div class="tools"><div>AI Polish</div><div>Image</div><div>Font Size</div></div></div>`,
   // A mail list whose checkboxes are drawn with divs (QQ Mail's).
   '/mails': `<title>Mails</title><style>.ui-checkbox { display:inline-block; width:16px; height:16px; border:1px solid #888; cursor:pointer }</style>
     <div class="row"><div class="ui-checkbox"><div class="ui-checkbox-inner"></div></div> <span>First mail</span></div>
@@ -519,6 +527,13 @@ async function run() {
     ], JSON.stringify(r.recipients));
     assert.match(r.recipientsNote, /^"Carol" \(To\): the page shows only a name/);
     assert.equal((await mcp('browser_wait', { selector: '[data-work-recipient]', timeout: 0.5 })).found, false, 'The marks are taken off.');
+    // With the To box gone, the toolbar's words are no recipients.
+    await mcp('browser_navigate', { url: base + '/written' });
+    r = await mcp('browser_inspect');
+    assert.deepEqual(r.recipients, [
+      { field: 'To', shown: 'Ann', address: 'ann@example.com' },
+      { field: 'Cc', shown: 'Carol', address: null },
+    ], JSON.stringify(r.recipients));
     // Checkboxes drawn with divs: listed once each, with their state and their row.
     await mcp('browser_navigate', { url: base + '/mails' });
     r = await mcp('browser_inspect');

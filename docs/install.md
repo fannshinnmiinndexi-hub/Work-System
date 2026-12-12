@@ -1,6 +1,6 @@
 # Install, upgrade and uninstall
 
-Quit **Work**, **MiniBrowser** (including from its tray menu) and **Dreaming**. Run **Work-System-Setup-3.3.3-x64.exe**. Setup is per-user, needs no administrator access, and lets you choose the install folder. It asks before removing the old separate installs and leaves their data folders in place.
+Quit **Work**, **MiniBrowser** (including from its tray menu) and **Dreaming**. Run **Work-System-Setup-3.3.4-x64.exe**. Setup is per-user, needs no administrator access, and lets you choose the install folder. It asks before removing the old separate installs and leaves their data folders in place.
 
 Setup also brings the Dreaming memory system and a Python to run it, so nothing else needs installing. Nothing opens when setup ends. To set up a memory, see [Dreaming](dreaming.md#memory-setup).
 
