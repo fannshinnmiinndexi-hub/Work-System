@@ -36,6 +36,7 @@ class Milestone:
     text: str
     line: int
     fields: dict[str, str] = field(default_factory=dict)
+    statuses: int = 0  # how many Status lines it has: the first counts, and more than one is a mistake
 
 
 @dataclass
@@ -112,17 +113,19 @@ def parse(text: str, suggestions: bool = False) -> Thread:
         i += 1
         fields: dict[str, str] = {}
         body: list[str] = []
+        statuses = 0
         while i < len(lines) and not lines[i].startswith("## "):
             f = FIELD_RE.match(lines[i])
-            if f and not body:
-                fields[f.group(1)] = f.group(2).strip()
-            elif f and f.group(1) in ("Why", "Status") and suggestions:
-                fields[f.group(1)] = f.group(2).strip()
+            if f and (not body or (suggestions and f.group(1) in ("Why", "Status"))):
+                if f.group(1) == "Status":
+                    statuses += 1
+                if f.group(1) != "Status" or statuses == 1:
+                    fields[f.group(1)] = f.group(2).strip()
             else:
                 body.append(lines[i])
             i += 1
         out.append(Milestone(h.group(1), h.group(2), split_list(fields.get("Steps", "")),
-                             "\n".join(body).strip(), start, fields))
+                             "\n".join(body).strip(), start, fields, statuses))
     return Thread(name, "\n".join(about).strip(), out)
 
 
@@ -147,6 +150,8 @@ def check(store: Store, text: str, suggestions: bool = False) -> tuple[Thread | 
                 errors.append(f"{where}: a suggestion names its thread (Thread: …)")
             if m.fields.get("Status", "suggested").lower() not in SUGGESTION_STATUS:
                 errors.append(f"{where}: Status is suggested, added or declined")
+            if m.statuses > 1:
+                errors.append(f"{where}: {m.statuses} Status: lines; a suggestion has one")
         step_quotes: list[str] = []
         sealed = False
         for sid in m.steps:

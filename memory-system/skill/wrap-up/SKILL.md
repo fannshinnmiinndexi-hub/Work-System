@@ -41,7 +41,21 @@ When a block moves to level 4, the program marks it **paused** if it was open or
 
 ## The profile
 
-Only if the memory folder has a `profile/` folder (beside `bin/`); otherwise skip this. After the update, read the summaries imported now (`store/summaries/<S>.md` in the memory folder, for the sessions the input names) and the profile files they touch (`personal.md` first). Write suggestions to `profile/suggestions/<YYYY-MM-DD>.md`: for each new thing the user said or showed about themselves that the profile doesn't hold yet, the file it would go in, the line to add (`- YYYY-MM-DD — <what they said or showed>. Source: <block ID>`) and why it belongs. Don't change any profile file yourself: the user decides. If there is nothing to suggest, write no file.
+Only if the memory folder has a `profile/` folder (beside `bin/`); otherwise skip this. After the update, read the summaries imported now (`store/summaries/<S>.md` in the memory folder, for the sessions the input names) and the profile files they touch (`personal.md` first). Write suggestions to `profile/suggestions/<YYYY-MM-DD>.md`: for each new thing the user said or showed about themselves that the profile doesn't hold yet, the file it would go in, the line to add (`- YYYY-MM-DD — <what they said or showed>. Source: <block ID>`) and why it belongs:
+
+```
+# Suggestions <YYYY-MM-DD>
+
+## <file>.md — <section>
+- YYYY-MM-DD — <what they said or showed>. Source: <block ID>
+Why: <why it belongs>
+Status: suggested
+```
+
+- Each `## ` part is one suggestion: the app shows it as one card, added or declined whole, so it gets exactly one `Status:` line, at its end. Lines the user may want to decide apart go in parts of their own, under the same heading if they go in the same section.
+- `<section>` is the exact name of a section in that file, or the name a new one should have, and nothing else: it becomes the section's name as written. Write `## personal.md — Reading`, not `## personal.md — a new part, "Reading"`.
+
+Then `mem people check` (it checks the profile's parts too), and fix what it refuses. Don't change any profile file yourself: the user decides. If there is nothing to suggest, write no file.
 
 ## Milestones
 
@@ -58,7 +72,7 @@ Status: suggested
 <what changed, in a line or two, with the user's words in 「…」>
 ```
 
-Every 「…」 must be found word for word in a step. Then `mem milestones check --by <your name>`, and fix what it refuses. Don't change any thread file yourself: the user decides (the milestones skill says how to add one they agree to). If there is nothing to suggest, write no file.
+Every 「…」 must be found word for word in a step, and each `## ` part has exactly one `Status:` line. Then `mem milestones check --by <your name>`, and fix what it refuses. Don't change any thread file yourself: the user decides (the milestones skill says how to add one they agree to). If there is nothing to suggest, write no file.
 
 ## People
 
@@ -80,7 +94,7 @@ Why: <one line: what the blocks show>
 - **blocks**: today's blocks about someone who has a file (the heading names them as their file does).
 - **change**: what today's blocks clearly change: a new `Knows: <name> (how they know each other)`, or closeness when the user said it changed.
 
-Then `mem people check`, and fix what it refuses. If there is nothing to suggest, add nothing.
+Each `### ` entry has exactly one `Status:` line. Then `mem people check`, and fix what it refuses. If there is nothing to suggest, add nothing.
 
 ## The task list
 
