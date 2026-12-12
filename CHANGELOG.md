@@ -1,5 +1,15 @@
 # Changelog
 
+## 3.3.3 — 2026-12-12
+
+- Agent tools: `browser_inspect` lists the recipients of a message being written (`recipients`: To, Cc and Bcc, each with its address). The address comes from the chip's text, its attributes, or the page's own data when the chip shows only a name (QQ Mail's). When it can't be read, the address is `null` and `recipientsNote` says to check that recipient before sending; it never takes another address nearby, like the sender's, instead.
+- Agent tools: a click on a control named for a download (GitHub's "Download raw file", which builds the file first) waits up to 3 s for it and returns `download` (name, path), so it no longer looks as if nothing happened.
+- Agent tools: `browser_inspect` lists checkboxes drawn without a real checkbox (QQ Mail's mail list) as `checkbox` with `checked=true` or `false`, and an element without text says what it is `near`, so a row's checkbox can be told apart from the others.
+- Agent tools: `browser_inspect` and `browser_wait` read text inside open shadow roots and same-origin frames, which they left out: an opened QQ Mail message showed its subject and sender but not its body. Its text comes after the page's own.
+- Settings › General: the **Start at sign-in** switch shows what is really set and stays where you put it. It always read as off, even when Work did start at sign-in.
+- Settings › General: **Show the window at sign-in**, under it. Off (as before), Work waits in the tray; on, Work Chat opens on your screen.
+- Settings › Remote: **Work Remote: share at sign-in**. Turn it on for a Work account and its folder is shared again each time you sign in to Windows, so the other PC can connect after a restart; it still needs the connection code, the account name and the password. Off for every account until you turn it on. If the network isn't up yet, or the line drops later (a sleep, say), Work tries again until the folder is shared; **Stop sharing** ends it until the next sign-in. **Show Work Remote at sign-in** says whether those windows open on your screen or wait in the tray.
+
 ## 3.3.2 — 2026-12-12
 
 - Downloads: a file from a tab of Work's browser panel saves straight into your Downloads folder, with no Save dialog to click each time (as MiniBrowser saves). A name already there gets a number, like `report (1).txt`.

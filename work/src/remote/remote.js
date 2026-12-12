@@ -412,6 +412,8 @@ export class RemoteUI {
       this.app.toast(state.reason === 'lost' ? 'Lost the connection to ' + session?.host + '.' : 'Disconnected from ' + session?.host + '.');
     }
     if (previous !== 'local' && state.mode === 'local') this.open('home');
+    // Shared by itself at sign-in (remote-workspace.cjs shareAtSignIn), not from this screen: show that it is.
+    if (previous === 'local' && state.mode === 'shared' && this.overlay && this.view === 'home') this.open('shared');
   }
 
   // ---------------- screens ----------------

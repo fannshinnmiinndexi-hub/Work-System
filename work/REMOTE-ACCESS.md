@@ -22,6 +22,8 @@ The host checks two things:
 1. The **folder's Work window is open and shared through Work Remote**.
 2. The sign-in matches the account made for that folder on the host.
 
+**Sharing at sign-in.** Sharing ends when Work closes, and a folder is shared again only from its window, unless you turn on its switch in Work Chat's **Settings › Remote › Work Remote: share at sign-in** (off for every account at first). Then, when Work starts at sign-in, it opens that folder's Work Remote window and shares it by itself, in the tray unless **Show Work Remote at sign-in** is on. It keeps trying while the network isn't there, and again if the line drops; **Stop sharing** ends that until the next sign-in. The other PC still needs the connection code, the account name and the password. This needs **Start at sign-in** (Settings › General), and starts only once you have signed in to Windows.
+
 An ordinary `work` window doesn't become reachable because its folder has an account. Signing in never opens a closed folder, starts Work on the host, or wakes a sleeping PC. The host must be awake and the shared window open; it can be minimized or hidden in the tray. If the window changes folders, the session ends rather than carrying the old account's access into the new folder.
 
 If a PC is already in control, another valid sign-in gets **In use** instead of displacing it. Wrong passwords slow down: after a few failures each account waits longer before another password is checked, up to a few minutes, and a sign-in gets **Too many attempts** meanwhile, even with the right password.

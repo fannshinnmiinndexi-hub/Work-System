@@ -123,6 +123,14 @@ function storeRemoteAccounts(workData, safeStorage, sameDir) {
       if (get(id) !== old) throw new Error('That account changed. Please try again.');
       commit({ ...db, accounts: db.accounts.map(a => a === old ? { ...a, ...secret } : a) });
     },
+    // Shared again when Work starts at sign-in (Settings › Remote; her ask, 2026-12-12). Off unless she turns it on.
+    signIn: id => get(id)?.signIn === true,
+    setSignIn(id, on) {
+      const old = get(id);
+      if (!old) throw new Error('That account no longer exists.');
+      const { signIn, ...rest } = old;
+      commit({ ...db, accounts: db.accounts.map(a => a === old ? (on === true ? { ...rest, signIn: true } : rest) : a) });
+    },
     deleteAccount(id) {
       commit({ ...db, accounts: db.accounts.filter(a => a.id !== id) });
     },

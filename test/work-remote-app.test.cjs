@@ -7,10 +7,11 @@ const fs = require('node:fs');
 const http = require('node:http');
 const net = require('node:net');
 const { pathToFileURL } = require('node:url');
-const { execFile, execFileSync } = require('node:child_process');
+const { execFile } = require('node:child_process');
 const path = require('node:path');
 const { randomBytes, randomUUID } = require('node:crypto');
 const { once } = require('node:events');
+const { promisify } = require('node:util');
 const { setTimeout: delay } = require('node:timers/promises');
 const test = require('node:test');
 const { _electron } = require('playwright-core');
@@ -335,8 +336,9 @@ test('two Work instances share one live workspace, with host lock and fresh reco
 
     // A remote launch from a terminal (work-remote.exe passes it on) closes that terminal once its
     // window shows: here a hidden cmd.exe with a console of its own.
-    shellToClose = Number(execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-      "(Start-Process cmd.exe -ArgumentList '/d','/k' -WindowStyle Hidden -PassThru).Id"], { encoding: 'utf8', windowsHide: true }).trim());
+    // Not execFileSync: the relay runs in this process, and a slow start past its 2 s lease drops the session.
+    shellToClose = Number((await promisify(execFile)('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+      "(Start-Process cmd.exe -ArgumentList '/d','/k' -WindowStyle Hidden -PassThru).Id"], { encoding: 'utf8', windowsHide: true })).stdout.trim());
     assert(shellToClose > 0);
     await C.app.evaluate(({ app }, { exe, cwd, root, ppid }) => {
       app.emit('second-instance', {}, [], cwd, { mode: 'work', argv: [exe, root, '--mode=work', '--remote', '--workspace=' + cwd], cwd, ppid });
