@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('cw', {
       'createNetwork', 'joinNetwork', 'leaveNetwork', 'download', 'cancelDownload', 'showDownload', 'downloadFolder', 'chooseDownloads', 'upload', 'cancelUpload', 'chooseUploads', 'previewUrl', 'browser', 'say', 'talk', 'typing', 'control', 'hostView',
       'talkSend', 'talkPaste', 'talkCancel', 'talkChoose', 'talkOpen', 'talkShow', 'talkFolder', 'talkChooseFolder', 'talkOpenFolder']
       .map(name => [name, (...args) => ipcRenderer.invoke('remote:' + name, ...args)])),
+    shareAtSignIn: () => ipcRenderer.invoke('remote:shareAtSignIn'), // this window was opened at sign-in to share its folder
     pointer: (p) => ipcRenderer.send('remote:pointer', p), // this window's pointer, for the other PC (pointer.js)
     onPointer: cb => on('remote:pointer', cb), // the other PC's
     onTalkFile: cb => on('remote:talk-file', cb), // a file in the chat: its progress, done, failed
@@ -62,6 +63,8 @@ contextBridge.exposeInMainWorld('cw', {
     units: () => ipcRenderer.invoke('app:units'),
     // Start Work when she signs in to Windows (sign-in.cjs).
     signIn: () => ipcRenderer.invoke('app:sign-in'), setSignIn: (on) => ipcRenderer.invoke('app:set-sign-in', on === true),
+    // What it does then: { on, show, remoteShow, accounts }; the patch is { show }, { remoteShow } or { account, share }.
+    signInOptions: () => ipcRenderer.invoke('app:sign-in-options'), setSignInOptions: (patch) => ipcRenderer.invoke('app:set-sign-in-options', patch),
     // The task list's switch: agents may do all she can in it (tasks.cjs; null when there is no list).
     taskAgents: () => ipcRenderer.invoke('tasks:agents'), setTaskAgents: (on) => ipcRenderer.invoke('tasks:set-agents', on === true),
     defaultApps: () => ipcRenderer.invoke('app:default-apps'),

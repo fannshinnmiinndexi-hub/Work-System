@@ -33,6 +33,26 @@ function pageAgent(a) {
     visit(document, []);
     return scopes;
   };
+  // The text shown inside e's shadow roots and same-origin frames, which innerText leaves out (her report:
+  // an opened QQ Mail message is in a shadow root, so neither inspect nor wait found its body).
+  const boxed = e => styleOf(e).display === 'contents' ? (!e.parentElement || boxed(e.parentElement)) : !e.checkVisibility || e.checkVisibility();
+  const shownParts = (scope) => [...scope.childNodes].map((n) => {
+    if (n.nodeType === Node.TEXT_NODE) return n.textContent.trim();
+    if (n.nodeType !== Node.ELEMENT_NODE || n.matches('style,script,noscript,template')) return '';
+    if (n.localName === 'slot' && n.assignedNodes().length) return ''; // what fills it is the outer page's text
+    if (styleOf(n).display === 'contents') return shownParts(n); // no box of its own: innerText would give hidden text too
+    return boxed(n) ? (n.innerText || '').trim() : '';
+  }).filter(Boolean).join('\n');
+  const outerOf = scope => scope.host || scope.defaultView?.frameElement;
+  const nestedText = (e) => allScopes().map(({ scope }) => {
+    if (scope === document) return '';
+    let within = false;
+    for (let at = outerOf(scope); at; at = outerOf(at.getRootNode())) {
+      if (isFrame(at) ? !visible(at) : !boxed(at)) return '';
+      if (e.contains(at)) within = true;
+    }
+    return within ? (scope.host ? shownParts(scope) : (scope.body?.innerText || '').trim()) : '';
+  }).filter(Boolean).join('\n\n');
   const queryAll = selector => allScopes().flatMap(({ scope }) => [...scope.querySelectorAll(selector)]);
   const activeElement = () => {
     let e = document.activeElement;
@@ -73,10 +93,36 @@ function pageAgent(a) {
   const CONTROL = 'a[href],button,input:not([type=hidden]),select,textarea,summary,label,[role=button],[role=link],[role=tab],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=option],[role=checkbox],[role=radio],[role=switch],[role=combobox],[role=textbox],[contenteditable=""],[contenteditable=true]';
   const SEL = CONTROL + ',[onclick],[tabindex]:not([tabindex="-1"])';
   const ownText = e => clean([...e.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join(' '));
+  // A checkbox drawn with divs, no real one inside (her report: QQ Mail's mail list showed none). The
+  // outermost small one counts; it is ticked when it or a part of it has a "checked" class.
+  const BOXLIKE = '[class*="checkbox" i]:not(input)';
+  const small = e => { const r = e.getBoundingClientRect(); return r.width <= 64 && r.height <= 64; };
+  const boxLike = (e) => {
+    if (!e.matches(BOXLIKE) || e.closest(CONTROL) || !small(e)) return false;
+    const outer = e.parentElement?.closest(BOXLIKE);
+    return !(outer && small(outer)) && visible(e) && ![...e.querySelectorAll(CONTROL)].some(visible);
+  };
+  const boxState = (e) => {
+    const classes = [e, ...e.querySelectorAll('[class]')].map(x => String(x.getAttribute('class') || '')).join(' ').replace(/un-?checked/gi, '');
+    if (/indeterminate|half-?checked|partial/i.test(classes)) return 'mixed';
+    return /(^|[\s_-])(is-?)?checked(?![a-z])/i.test(classes) ? 'true' : 'false';
+  };
+  // What an element without text sits beside (a row's checkbox, an icon), so it can be told apart.
+  const nearText = (e) => {
+    for (let p = e.parentElement, i = 0; p && i < 4; p = p.parentElement, i++) {
+      const t = clean(p.innerText);
+      if (t) return t.length > 60 ? t.slice(0, 60) + '…' : t;
+    }
+    return '';
+  };
+  const EMAIL = /[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g;
+  const emailsIn = s => String(s || '').match(EMAIL) || [];
+  const attrEmails = e => [...e.attributes].filter(x => x.name !== 'class' && x.name !== 'style').flatMap(x => emailsIn(x.value));
   const candidates = () => allScopes().flatMap(({ scope }) => [...scope.querySelectorAll(scope.nodeType === Node.DOCUMENT_NODE ? 'body *' : '*')]).filter(e => {
     if (e.matches('option')) return !!e.closest('select') && visible(e.closest('select')) && !e.hidden;
     if (e.matches('label') && !e.control) return false;
     if (e.matches(SEL) || typeof e.onclick === 'function') return visible(e);
+    if (boxLike(e)) return true;
     // Delegated menus often use plain list items or spans with a pointer cursor.
     return !e.closest(CONTROL) && (e.matches('[aria-label],[title]') || ownText(e) || e.matches('li')) &&
       visible(e) && styleOf(e).cursor === 'pointer';
@@ -98,6 +144,9 @@ function pageAgent(a) {
     const lower = clean(shown).toLowerCase();
     if (t && !lower.includes(t.toLowerCase())) return t.slice(0, 200);
     if (lower.length > 80 || e.matches('input,textarea,select')) return '';
+    // An address kept in an attribute of it or its parts (data-*, aria-label, a mailto: link).
+    const kept = [...new Set([e, ...e.querySelectorAll('*')].slice(0, 40).flatMap(attrEmails))].filter(m => !lower.includes(m.toLowerCase()));
+    if (kept.length) return kept.slice(0, 3).join(', ');
     const parts = [], walk = e.ownerDocument.createTreeWalker(e, NodeFilter.SHOW_TEXT);
     for (let n = walk.nextNode(); n; n = walk.nextNode()) if (!n.parentElement?.closest('svg,style,script,noscript,template')) parts.push(n.textContent);
     const all = clean(parts.join(' '));
@@ -107,10 +156,13 @@ function pageAgent(a) {
   const describe = (e) => {
     const tag = e.tagName.toLowerCase();
     const type = tag === 'input' ? (e.type || 'text') : '';
-    const kind = e.getAttribute('role') || (tag === 'a' ? 'link' : tag === 'input' ? `input:${type}` : tag);
+    const drawnBox = !e.getAttribute('role') && e.matches(BOXLIKE) && !e.matches(CONTROL);
+    const kind = e.getAttribute('role') || (drawnBox ? 'checkbox' : tag === 'a' ? 'link' : tag === 'input' ? `input:${type}` : tag);
     const parts = [`[${refOf(e)}] ${kind}`];
     const text = label(e);
     if (text) parts.push(JSON.stringify(text.length > 80 ? text.slice(0, 80) + '…' : text));
+    else { const near = nearText(e); if (near) parts.push(`near ${JSON.stringify(near)}`); }
+    if (drawnBox && e.getAttribute('aria-checked') == null) parts.push(`(checked=${boxState(e)})`);
     const full = fullOf(e, text);
     if (full) parts.push(`full=${JSON.stringify(full)}`);
     if (tag === 'a' && e.href && !/^javascript:/i.test(e.getAttribute('href') || '')) parts.push('→ ' + (e.href.length > 120 ? e.href.slice(0, 120) + '…' : e.href));
@@ -250,8 +302,69 @@ function pageAgent(a) {
     return { e: list[nth], count: list.length };
   };
 
+  // The recipients of a message being written (her report: QQ Mail's To chip showed only a name, with
+  // no title and nothing hidden). A To, Cc or Bcc label with a field to type in: each recipient's
+  // shown text and its address, from the text, the chip's attributes or text it hides. One found
+  // nowhere is marked (data-work-recipient) for the page's own data (frameworkAddresses), then null.
+  const FIELD = /^(to|cc|bcc|收件人|抄送|密送|抄送人|密送人)\s*[:：]?$/i;
+  const NOT_RECIPIENT = /^(to|cc|bcc|收件人|抄送|密送|抄送人|密送人|send individually|分别发送|群发单显|add|添加|\+|[,;，；])\s*[:：]?$/i;
+  const EDITABLE = 'input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=button]):not([type=submit]),textarea,[contenteditable=""],[contenteditable=true]';
+  const recipients = () => {
+    const out = [], rows = [];
+    let mark = 0;
+    for (const { scope } of allScopes()) {
+      const walker = document.createTreeWalker(scope.body || scope, NodeFilter.SHOW_TEXT);
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        const name = clean(n.textContent), label = n.parentElement;
+        if (!FIELD.test(name) || !label || !visible(label) || rows.some(r => r.contains(label))) continue;
+        let row = label;
+        for (let i = 0; i < 5 && row && !row.querySelector(EDITABLE); i++) row = row.parentElement;
+        if (!row?.querySelector(EDITABLE) || clean(row.innerText).length > 600) continue;
+        rows.push(row);
+        const field = name.replace(/\s*[:：]$/, '');
+        const list = [];
+        const leaves = [...row.querySelectorAll('*')].filter(e => !e.matches(EDITABLE) && !e.closest(EDITABLE) && e !== label &&
+          visible(e) && clean(e.innerText) && ![...e.children].some(c => clean(c.innerText)) && !NOT_RECIPIENT.test(clean(e.innerText)));
+        for (const leaf of leaves) {
+          let chip = leaf;
+          const shown = clean(leaf.innerText);
+          while (chip.parentElement && chip.parentElement !== row && clean(chip.parentElement.innerText) === shown) chip = chip.parentElement;
+          const inText = emailsIn(shown);
+          const prev = list[list.length - 1];
+          // "Name" then "<name@example.com>": one recipient.
+          if (inText.length && shown.replace(EMAIL, '').replace(/[<>()\s]/g, '') === '' && prev && !prev.address && !prev.el.contains(chip)) {
+            prev.address = inText[0];
+            continue;
+          }
+          const lowered = shown.toLowerCase();
+          const kept = [...new Set([...[chip, ...chip.querySelectorAll('*')].slice(0, 40).flatMap(attrEmails), ...emailsIn(chip.textContent)])];
+          const address = inText[0] || kept.find(m => m.toLowerCase().split('@')[0] === lowered || lowered.includes(m.toLowerCase())) ||
+            (kept.length === 1 ? kept[0] : null);
+          list.push({ el: chip, field, shown, address });
+        }
+        // Typed but not yet made a recipient: what is in the field.
+        for (const box of row.querySelectorAll('input,textarea')) {
+          for (const part of String(box.value || '').split(/[;,，；]/).map(clean).filter(Boolean)) list.push({ field, shown: part, address: emailsIn(part)[0] || null, typed: true });
+        }
+        for (const r of list) {
+          const entry = { field: r.field, shown: r.shown.slice(0, 120), address: r.address };
+          if (r.typed) entry.typed = true;
+          else if (!r.address) { entry.probe = String(++mark); r.el.setAttribute('data-work-recipient', entry.probe); }
+          out.push(entry);
+        }
+      }
+    }
+    return out.slice(0, 50);
+  };
+  if (a.action === 'unmark') {
+    for (const e of queryAll('[data-work-recipient]')) e.removeAttribute('data-work-recipient');
+    return { ok: true };
+  }
+
   if (a.action === 'inspect') {
-    const text = document.body?.innerText || '';
+    const found = recipients();
+    const inner = document.body ? nestedText(document.body) : '';
+    const text = (document.body?.innerText || '') + (inner ? '\n\n' + inner : '');
     const offset = Math.max(0, Number(a.offset) || 0);
     const part = text.slice(offset, offset + a.chunk);
     const all = candidates();
@@ -272,6 +385,7 @@ function pageAgent(a) {
         role: e.getAttribute('role') || e.tagName.toLowerCase(), ...scrollInfo(e) })),
       nextPageLink: next ? next.href : null,
       ...(titled.length ? { titles: titled } : {}),
+      ...(found.length ? { recipients: found } : {}),
       elements: all.slice(from, from + a.elementChunk).map(describe),
       elementOffset: from, elementsTotal: all.length,
       nextElementOffset: from + a.elementChunk < all.length ? from + a.elementChunk : null,
@@ -373,7 +487,9 @@ function pageAgent(a) {
     const matches = e => {
       // A password field reads as empty: matching its text one guess at a time would spell it out.
       const text = clean(e.matches('input,textarea,select') ? (e.type === 'password' ? '' : e.value) : e.innerText);
-      return (!a.text || text.toLowerCase().includes(clean(a.text).toLowerCase())) &&
+      const wanted = clean(a.text).toLowerCase();
+      return (!a.text || text.toLowerCase().includes(wanted) ||
+        (!e.matches('input,textarea,select') && clean(nestedText(e)).toLowerCase().includes(wanted))) &&
         (a.changedFrom == null || (text && text !== clean(a.changedFrom)));
     };
     if (a.selector) {
@@ -578,8 +694,65 @@ async function paneRect(target, { paneRef, paneSelector }) {
   return rect;
 }
 
+// Runs in the page's own world, where a framework keeps a chip's data (Vue's __vueParentComponent and
+// __vnode, Vue 2's __vue__, React's __reactProps$ and __reactFiber$): for each marked recipient, an
+// address kept beside its shown name, or whose name part is the shown text. Only such a match counts,
+// never just any address nearby (that might be the sender's). Reads only; returns strings.
+function frameworkAddresses() {
+  const EMAIL = /[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/;
+  const KEY = /^(__vue|__vnode|_vnode|__react|__preact|__ng|__svelte)/i;
+  const tidy = s => String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const out = {};
+  for (const el of document.querySelectorAll('[data-work-recipient]')) {
+    const shown = tidy(el.innerText);
+    let match = null;
+    for (let node = el, up = 0; node && up < 4 && !match; node = node.parentElement, up++) {
+      let names;
+      try { names = Object.getOwnPropertyNames(node).filter(k => KEY.test(k)); } catch { continue; }
+      const queue = [];
+      for (const k of names) { try { queue.push([node[k], 0]); } catch { /* a getter that throws */ } }
+      const seen = new Set();
+      for (let budget = 400; queue.length && budget > 0 && !match; budget--) {
+        const [v, depth] = queue.shift();
+        if (!v || typeof v !== 'object' || seen.has(v) || v instanceof Node || v === window) continue;
+        seen.add(v);
+        let keys;
+        try { keys = Object.keys(v).slice(0, 60); } catch { continue; }
+        const strings = [];
+        for (const k of keys) {
+          let x;
+          try { x = v[k]; } catch { continue; }
+          if (typeof x === 'string') { if (x.length < 300) strings.push(x); }
+          else if (x && typeof x === 'object' && depth < 5) queue.push([x, depth + 1]);
+        }
+        const emails = strings.map(s => EMAIL.exec(s)?.[0]).filter(Boolean);
+        if (!emails.length || !shown) continue;
+        const own = emails.find(m => m.toLowerCase().split('@')[0] === shown);
+        match = own || (strings.some(s => tidy(s) === shown && !EMAIL.test(s)) ? emails[0] : null);
+      }
+    }
+    out[el.getAttribute('data-work-recipient')] = match;
+  }
+  return out;
+}
+
+const ADDRESS = /^[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$/;
 async function inspect(target, command) {
-  return inPage(target, { action: 'inspect', offset: command.offset, elementOffset: command.elementOffset });
+  const r = await inPage(target, { action: 'inspect', offset: command.offset, elementOffset: command.elementOffset });
+  if (!r?.recipients) return r;
+  if (r.recipients.some(x => x.probe)) {
+    const found = await withTimeout(target.executeJavaScript(`(${frameworkAddresses.toString()})()`).catch(() => null), 3000, null);
+    await withTimeout(inPage(target, { action: 'unmark' }).catch(() => null), 3000, null);
+    r.recipients = r.recipients.map(({ probe, ...x }) => {
+      const m = probe && found && typeof found === 'object' ? found[probe] : null;
+      return typeof m === 'string' && ADDRESS.test(m) ? { ...x, address: m } : x;
+    });
+  }
+  const unknown = r.recipients.filter(x => !x.address);
+  if (unknown.length) {
+    r.recipientsNote = `${unknown.map(x => `"${x.shown}" (${x.field})`).join(', ')}: the page shows only a name and its address could not be read here. Before sending, check who it is: ask the user, or open the recipient's card and inspect again.`;
+  }
+  return r;
 }
 
 function httpUrl(value) {

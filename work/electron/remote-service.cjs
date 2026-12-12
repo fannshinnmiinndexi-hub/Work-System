@@ -514,6 +514,9 @@ function createRemoteService({ store, routes, onState, snapshot, action, onEvent
   return {
     state,
     accounts: () => store.accounts().map(publicAccount),
+    // Settings › Remote: each account with its Share at sign-in (remote-workspace.cjs shareAtSignIn).
+    signInAccounts: () => store.accounts().map(a => ({ ...publicAccount(a), signIn: store.signIn(a.id) })),
+    setSignIn: (id, on) => store.setSignIn(id, on),
     history: store.history,
     settings: settingsView,
     saveSettings: patch => { store.saveSettings(patch); startNetwork(); return settingsView(); },

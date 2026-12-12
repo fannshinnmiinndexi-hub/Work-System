@@ -806,7 +806,7 @@ for (const name of ['accounts', 'accountFor', 'history', 'createAccount', 'share
   'deleteAccount', 'forget', 'login', 'disconnect', 'keepWaiting', 'state', 'settings', 'saveSettings', 'createNetwork', 'joinNetwork', 'leaveNetwork',
   'download', 'cancelDownload', 'showDownload', 'downloadFolder', 'chooseDownloads', 'upload', 'cancelUpload', 'chooseUploads', 'previewUrl', 'browser',
   'say', 'talk', 'typing', 'control', 'hostView', 'talkSend', 'talkPaste', 'talkCancel', 'talkChoose', 'talkOpen', 'talkShow', 'talkFolder',
-  'talkChooseFolder', 'talkOpenFolder']) {
+  'talkChooseFolder', 'talkOpenFolder', 'shareAtSignIn']) {
   ipcMain.handle('remote:' + name, (e, ...args) => {
     if (remoteOnly && HOST_ONLY.has(name)) throw new Error('This is the Work Remote app: it controls another PC and shares nothing.');
     return remote.method(ownRecord(e), name, args);
@@ -945,11 +945,24 @@ function quitIfIdle() {
   else if (!windows.size) app.quit();
 }
 
+// Settings › General and Remote (her ask, 2026-12-12): what a start at sign-in opens, and whether it shows.
+function openAtSignIn() {
+  const { signInShow, signInRemoteShow } = state.read();
+  const there = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
+  // Work Remote's first, so Work Chat ends up in front when both show.
+  let accounts = [];
+  try { accounts = remote.signInAccounts().filter((a) => a.signIn && there(a.folder)); } catch (error) { console.error('Share at sign-in:', error.message); }
+  for (const a of accounts) createWindow({ workspace: a.folder, remote: true, share: a.id, hidden: signInRemoteShow !== true });
+  createWindow({ chat: true, hidden: signInShow !== true });
+}
+
 function openFromLaunch(argv, workingDirectory, data) {
   const args = Array.isArray(data?.argv) ? parseArgs(data.argv, data.cwd) : parseArgs(argv, workingDirectory);
   let win;
-  // At sign-in: the tray window, hidden (its tray icon brings it); if Work is already running, nothing.
-  if (args.signIn) { if (!windows.size) createWindow({ chat: true, hidden: true }); return; }
+  // At sign-in: the tray window, hidden (its tray icon brings it) unless Settings › General shows it, and a
+  // Work Remote window for each account with Share at sign-in (Settings › Remote), each in its own tray icon
+  // unless that shows too. If Work is already running, nothing.
+  if (args.signIn) { if (!windows.size) openAtSignIn(); return; }
   const holder = args.file && windowHolding(args.file);
   if (holder) { win = holder.win; focusWindow(win); win.webContents.send('app:open-file', args.file); }
   else if (args.chat) win = openTray(args); // `chat`, Start
@@ -1203,6 +1216,7 @@ handleWork('app:info', (e) => {
     argUrl: args.url,
     argOpen: args.open,
     argRemote: !!args.remote,
+    argShare: !!args.share, // opened at sign-in to share its folder (Settings › Remote)
     remoteOnly, // the Work Remote app: nothing of the host's side, MiniBrowser or Dreaming
     argChat: args.chat === true,
     argChatOpen: args.chat === true ? args.chatOpen || null : null,
@@ -1568,6 +1582,23 @@ const computer = createComputer({ state, appearance, terminals, workExecutable,
 const signIn = createSignIn({ app, state, workExecutable, real: app.isPackaged && !isolated && !remoteOnly && isWin });
 handleWork('app:sign-in', (e) => { if (e[delegated]) throw new Error('Only on this PC.'); return signIn.get(); });
 handleWork('app:set-sign-in', (e, on) => { if (e[delegated]) throw new Error('Only on this PC.'); return signIn.set(on === true); });
+// What a start at sign-in opens and shows (openAtSignIn). The Work Remote app has no accounts.
+function signInOptions() {
+  let accounts = [];
+  if (!remoteOnly) {
+    try { accounts = remote.signInAccounts().map(({ id, name, folder, sharing, signIn: share }) => ({ id, name, folder, sharing, share })); }
+    catch (error) { console.error('Work accounts:', error.message); } // a damaged remote.json leaves General's switches working
+  }
+  return { on: signIn.get(), show: state.read().signInShow === true, remoteShow: state.read().signInRemoteShow === true, accounts };
+}
+handleWork('app:sign-in-options', (e) => { if (e[delegated]) throw new Error('Only on this PC.'); return signInOptions(); });
+handleWork('app:set-sign-in-options', (e, patch) => {
+  if (e[delegated]) throw new Error('Only on this PC.');
+  if (typeof patch?.show === 'boolean') state.write({ signInShow: patch.show });
+  if (typeof patch?.remoteShow === 'boolean') state.write({ signInRemoteShow: patch.remoteShow });
+  if (typeof patch?.account === 'string' && typeof patch.share === 'boolean' && !remoteOnly) remote.setSignIn(patch.account, patch.share);
+  return signInOptions();
+});
 // The task list's switch (Settings › General): agents may do all she can in it. This PC's only.
 handleWork('tasks:agents', (e) => { if (e[delegated]) throw new Error('Only on this PC.'); return tasks?.available() ? tasks.agentsAll() : null; });
 handleWork('tasks:set-agents', (e, on) => { if (e[delegated]) throw new Error('Only on this PC.'); if (!tasks) throw new Error('There is no task list here.'); return tasks.setAgentsAll(on === true); });

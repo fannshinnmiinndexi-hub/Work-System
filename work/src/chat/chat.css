@@ -919,6 +919,11 @@ body.dark .chat-term-pop { background: #00000073; }
 .chat-set-qr-row .chat-set-btn { border: 0; background: none; padding-left: 0; color: var(--muted); }
 .chat-set-qr-row .chat-set-btn:hover { color: var(--fg); background: none; }
 .chat-set-accounts { margin-top: 18px; }
+/* Work Remote's folders shared at sign-in, under Work Chat Android's part. */
+.chat-set-start { margin-top: 18px; }
+.chat-set-start-list .chat-set-row { padding: 10px 0 10px 14px; }
+.chat-set-start-list .chat-set-note { overflow-wrap: anywhere; }
+.chat-set-start-none { padding: 10px 0 12px 14px; }
 .chat-set-acc { padding: 12px 0; border-top: 1px solid var(--c-side-line); }
 .chat-set-acc-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .chat-set-acc-name { font-weight: 600; }

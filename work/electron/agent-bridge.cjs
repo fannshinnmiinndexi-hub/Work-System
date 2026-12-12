@@ -164,7 +164,10 @@ function startAgentBridge({ workData, fixture, scripts, windows, terminals, serv
           ...(expect ? { confirmation: await checkExpected(next, expect) } : {}) });
       }
     }
-    if (linkStayed(result)) await untilDownload(record, count, 2000);
+    // A control named for a download builds the file first (her report: GitHub's "Download raw file"
+    // fetched it, and its download came after the click had answered): give it up to 3 s.
+    const named = /\b(download|export)|下载|导出|另存/i.test(result.clicked || '');
+    if (linkStayed(result) || named) await untilDownload(record, count, linkStayed(result) ? 2000 : 3000);
     return withDownload(expect ? { ...result, confirmation: await checkExpected(target, expect) } : result);
   }
 

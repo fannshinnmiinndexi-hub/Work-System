@@ -65,6 +65,9 @@ const inside = (root, file) => {
 function createRemoteWorkspace({ routes, workData, sameDir, run, terminals, lock, direct, easytier, endPages = () => {},
   controlEnded = () => {}, controlStarted = () => {}, browser = null, chatFolder = () => null }) {
   let service;
+  // Share at sign-in: how long until it tries again (shareAgain); tests make it short.
+  const shareRetry = process.env.MINI_BROWSER_TEST === '1' && Number(process.env.WORK_REMOTE_SHARE_RETRY)
+    ? [Number(process.env.WORK_REMOTE_SHARE_RETRY)] : [5000, 15000, 30000, 60000];
   const modes = new WeakMap(); // record -> its last mode (onState)
   const stallAsking = new WeakSet(); // windows asked about a late answer now
   const jobs = new Map(); // SLOW calls running on this host: id -> { record, done, value, error }
@@ -121,6 +124,39 @@ function createRemoteWorkspace({ routes, workData, sameDir, run, terminals, lock
     send(record, 'remote:talk', line);
     return line;
   }
+  // Share at sign-in (Settings › Remote; her ask, 2026-12-12): a window Work opened for an account when
+  // she signed in to Windows shares its folder by itself. The network may not be up yet, and a sleep or a
+  // dropped line ends a share, so it tries again (after 5 s, then up to a minute apart) until it is shared.
+  // Stop sharing, another folder, a deleted account or the switch turned off ends that, as does using the
+  // window to control another PC. Only main says which account (record.args.share), never the page.
+  const kept = new Map(); // record -> { id, tries, timer }
+  function dropKept(record) { clearTimeout(kept.get(record)?.timer); kept.delete(record); }
+  function shareAgain(record) {
+    const k = kept.get(record);
+    if (!k) return;
+    clearTimeout(k.timer);
+    k.timer = setTimeout(() => shareKept(record), shareRetry[Math.min(k.tries++, shareRetry.length - 1)]);
+  }
+  async function shareKept(record) {
+    const k = kept.get(record);
+    if (!k) return;
+    if (record.closing || record.win.isDestroyed() || !backend().signInAccounts().some(a => a.id === k.id && a.signIn)) { dropKept(record); return; }
+    if (mode(record) !== 'local') return; // shared meanwhile
+    try { await backend().share(record, k.id); k.tries = 0; }
+    catch (error) { console.error('Share at sign-in:', error.message); if (kept.get(record) === k) shareAgain(record); }
+  }
+  function shareAtSignIn(record) {
+    const id = record.args?.share;
+    if (!id || kept.has(record)) return false;
+    kept.set(record, { id, tries: 0, timer: null });
+    shareKept(record).catch(console.error);
+    return true;
+  }
+  function keptState(record, state) {
+    if (!kept.has(record)) return;
+    if (state.mode === 'remote') dropKept(record);
+    else if (state.mode === 'local') { if (state.reason === 'lost') shareAgain(record); else dropKept(record); }
+  }
   const store = () => storeRemoteAccounts(workData, safeStorage, sameDir);
   const backend = () => service ??= (accounts => createRemoteService({
     routes, store: accounts, direct,
@@ -147,6 +183,7 @@ function createRemoteWorkspace({ routes, workData, sameDir, run, terminals, lock
       if (state.mode === 'controlled') lock(record);
       else if (state.mode === 'local') record.menuDone?.(null);
       send(record, 'remote:state', state);
+      keptState(record, state);
       // A late answer: stop or wait? (remote-service.cjs ANSWER_WAIT). Flashes once each time it asks.
       const asking = !!state.stalled?.asking;
       if (asking && !stallAsking.has(record)) flash(record);
@@ -508,6 +545,7 @@ function createRemoteWorkspace({ routes, workData, sameDir, run, terminals, lock
       if (mode(record) === 'viewed') throw new Error('Work Remote is unavailable in this window.');
       if (!record?.remoteEnabled || controlled(record) || record.closing) throw new Error('Work Remote is unavailable in this window.');
       if (['createAccount', 'share', 'login', 'disconnect', 'keepWaiting', 'state'].includes(name)) return backend()[name](record, ...args);
+      if (name === 'shareAtSignIn') return shareAtSignIn(record);
       if (Object.hasOwn(IN_CONTROL, name)) return IN_CONTROL[name](record, ...args);
       if (!METHODS.has(name)) throw new Error('Unknown Work Remote method.');
       return backend()[name](...args);
@@ -518,7 +556,10 @@ function createRemoteWorkspace({ routes, workData, sameDir, run, terminals, lock
       send(record, channel, ...args);
       if (record && RESULTS.has(channel)) service?.event(record, { channel, args });
     },
-    closeRequested(record) { downloads.cancelWindow(record); uploads.cancelWindow(record); talkFiles.closeAll(record); service?.endControl(record); service?.disconnect(record); },
+    // Settings › Remote: this PC's accounts with their Share at sign-in, and what Work opens for them then.
+    signInAccounts: () => backend().signInAccounts(),
+    setSignIn: (id, on) => backend().setSignIn(id, on),
+    closeRequested(record) { dropKept(record); downloads.cancelWindow(record); uploads.cancelWindow(record); talkFiles.closeAll(record); service?.endControl(record); service?.disconnect(record); },
     // This side's pointer over its window, to the other PC of the session (src/remote/pointer.js).
     pointer(record, p) {
       const value = cleanPointer(p);

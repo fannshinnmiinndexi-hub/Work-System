@@ -44,12 +44,35 @@ const PAGES = {
     <div id="to"><span class="chip" title="someone@example.com">someone</span> <span title="other@example.com">other</span></div>
     <div id="bar"><button id="preview" onclick="document.querySelector('#shown').textContent = 'Previewed: ' + event.isTrusted">Preview</button></div>
     <p id="shown"></p>`,
+  // A message being written (QQ Mail's compose): chips that show only a name, with the address in an
+  // attribute, in the framework's data (here a stand-in for Vue's __vueParentComponent), or nowhere;
+  // Cc and Bcc are buttons in the To row. The sender's own address is in the page and must not count.
+  '/write': `<title>Write</title><style>.ch { margin-right: 6px }</style>
+    <p>From: Me &lt;me@example.com&gt;</p>
+    <div class="to-row"><span class="label">To</span><div class="box">
+      <span class="ch" data-addr="ann@example.com">Ann</span>
+      <span class="ch" id="vue-chip"><span>Bob</span></span>
+      <span class="ch">Carol</span>
+      <input aria-label="Add recipient" value="dan@example.com;"></div>
+      <span role="button">Cc</span><span role="button">Bcc</span></div>
+    <input aria-label="Subject">
+    <script>
+      Object.defineProperty(document.getElementById('vue-chip'), '__vueParentComponent',
+        { value: { props: { item: { name: 'Bob', address: 'bob@example.com', from: 'me@example.com' } } }, enumerable: false });
+    </script>`,
+  // A mail list whose checkboxes are drawn with divs (QQ Mail's).
+  '/mails': `<title>Mails</title><style>.ui-checkbox { display:inline-block; width:16px; height:16px; border:1px solid #888; cursor:pointer }</style>
+    <div class="row"><div class="ui-checkbox"><div class="ui-checkbox-inner"></div></div> <span>First mail</span></div>
+    <div class="row"><div class="ui-checkbox"><div class="ui-checkbox-inner ui-checkbox-checked"></div></div> <span>Second mail</span></div>`,
+  // A button that builds its file first, then downloads it (GitHub's "Download raw file").
+  '/raw': `<title>Raw</title><button onclick="setTimeout(() => { const a = document.createElement('a');
+    a.href = window.URL.createObjectURL(new Blob(['Hello World!'])); a.download = 'raw.txt'; a.click(); }, 900)">Download raw file</button>`,
   '/embedded': `<title>Embedded controls</title>
     <iframe id="lesson" src="/frame-control" style="width:330px;height:135px"></iframe>
     <div id="card"></div><p id="shadow-result"></p>
     <script>
       const shadow = card.attachShadow({mode:'open'});
-      shadow.innerHTML = '<button id="shadow-button">Shadow action</button><input aria-label="Shadow note">';
+      shadow.innerHTML = '<button id="shadow-button">Shadow action</button><input aria-label="Shadow note"><p>Dear reader, this is the message body.</p><div style="display:contents"><p>Its second part.</p></div><p style="display:none">Hidden shadow words</p><style>.x{}</style>';
       shadow.getElementById('shadow-button').onclick = e => shadowResult(e.isTrusted);
       function shadowResult(trusted) { document.querySelector('#shadow-result').textContent = 'Trusted shadow: ' + trusted; }
     </script>`,
@@ -345,6 +368,13 @@ async function run() {
     const embedded = await ok('inspect');
     assert.match(embedded.elements.join('\n'), /Frame action.*in frame iframe#lesson/);
     assert.match(embedded.elements.join('\n'), /Shadow action.*in shadow div#card/);
+    // Text in a shadow root (an opened QQ Mail message) or a same-origin frame is read and waited for; hidden text isn't.
+    assert.match(embedded.text, /Dear reader, this is the message body\.\s+Its second part\./);
+    assert.match(embedded.text, /Frame action/);
+    assert.doesNotMatch(embedded.text, /Hidden shadow words|\.x\{\}/);
+    assert.equal((await ok('wait', 'text=this is the message body', '1')).found, true);
+    assert.equal((await mcp('browser_wait', { selector: '#card', text: 'second part', timeout: 1 })).found, true);
+    assert.equal((await ok('wait', 'text=Hidden shadow words', '1')).found, false);
     assert.equal((await ok('click', 'text=Frame action')).how, 'mouse');
     assert.equal((await ok('wait', '#frame-result', '1')).found, true);
     assert.equal((await mcp('browser_wait', { selector: '#frame-result', text: 'Trusted frame: true', timeout: 1 })).found, true);
@@ -476,6 +506,31 @@ async function run() {
     r = await mcp('browser_inspect');
     assert.ok(r.elements.some(e => /"someone" full="someone@example\.com"/.test(e)), JSON.stringify(r.elements));
     assert.deepEqual(r.titles, ['"other" full="other@example.com"']);
+    assert.equal(r.recipients, undefined, 'No To field, no recipients.');
+    // A message being written: each recipient with its address, from an attribute, the page's own data
+    // or what is typed; one kept nowhere says so (never the sender's address instead).
+    await mcp('browser_navigate', { url: base + '/write' });
+    r = await mcp('browser_inspect');
+    assert.deepEqual(r.recipients, [
+      { field: 'To', shown: 'Ann', address: 'ann@example.com' },
+      { field: 'To', shown: 'Bob', address: 'bob@example.com' },
+      { field: 'To', shown: 'Carol', address: null },
+      { field: 'To', shown: 'dan@example.com', address: 'dan@example.com', typed: true },
+    ], JSON.stringify(r.recipients));
+    assert.match(r.recipientsNote, /^"Carol" \(To\): the page shows only a name/);
+    assert.equal((await mcp('browser_wait', { selector: '[data-work-recipient]', timeout: 0.5 })).found, false, 'The marks are taken off.');
+    // Checkboxes drawn with divs: listed once each, with their state and their row.
+    await mcp('browser_navigate', { url: base + '/mails' });
+    r = await mcp('browser_inspect');
+    const boxes = r.elements.filter(e => / checkbox /.test(e));
+    assert.equal(boxes.length, 2, JSON.stringify(r.elements));
+    assert.match(boxes[0], /checkbox near "First mail" \(checked=false\)/);
+    assert.match(boxes[1], /checkbox near "Second mail" \(checked=true\)/);
+    // A Download button whose file comes a moment later: the click says download.
+    await mcp('browser_navigate', { url: base + '/raw' });
+    r = await mcp('browser_click', { text: 'Download raw file' });    assert.equal(r.download?.name, 'raw.txt', 'A Download button says download: ' + JSON.stringify(r));
+    const raw = await until(async () => (await ok('tabs', 'downloads')).downloads.find(d => d.name === 'raw.txt' && d.state === 'completed'), 'raw.txt did not finish.');
+    assert.equal(fs.readFileSync(raw.path, 'utf8'), 'Hello World!');
     await silent(false);
     console.log('PASS: Work\'s own tabs download into Downloads without a dialog and say download; jump pages, hover toolbars and recipient chips.');
 

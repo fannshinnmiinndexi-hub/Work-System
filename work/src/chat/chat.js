@@ -675,16 +675,7 @@ export class ChatView {
     const notify = select('notify', [['all', 'Replies and approvals'], ['ask', 'Approvals only'], ['off', 'Never']]);
     const sound = toggle('sound');
     // Start at sign-in (her ask, 2026-12-11): this PC's own, so not on the phone or through Work Remote.
-    let signIn = null;
-    if (!this.phone && !this.away && (this.app.remote?.mode || 'local') === 'local' && window.cw.app.signIn) {
-      signIn = h('input.chat-set-switch', { type: 'checkbox', role: 'switch', disabled: true });
-      window.cw.app.signIn().then((on) => { signIn.checked = on === true; signIn.disabled = false; }).catch(() => {});
-      signIn.onchange = async () => {
-        signIn.disabled = true;
-        try { signIn.checked = (await window.cw.app.setSignIn(signIn.checked)) === true; } catch (e) { this.report(e); signIn.checked = !signIn.checked; }
-        signIn.disabled = false;
-      };
-    }
+    const signIn = !this.phone && !this.away && (this.app.remote?.mode || 'local') === 'local' && window.cw.app.signInOptions ? this.signInSettings(field) : null;
     // Agents in the task list (her ask, 2026-12-11): limited, or able to do all she can there. This PC's
     // only, and only where there is a list (a .dreaming with tasks/).
     let taskAgents = null, taskAgentsRow = null;
@@ -795,7 +786,7 @@ export class ChatView {
         colorRow,
         field('Notifications', notify, 'For conversations and Work’s terminals, while you’re not looking at them.'),
         field('Sound', sound, 'Play a sound with notifications.'),
-        ...(signIn ? [field('Start at sign-in', signIn, 'Work starts in the tray when you sign in to Windows, with no window open.')] : []),
+        ...(signIn ? signIn.general : []),
         ...(taskAgentsRow ? [taskAgentsRow] : [])]],
       // With one choice (no DeepSeek, no claudee) there's nothing to pick: the field doesn't show.
       ['Claude Code', [...(provider.querySelectorAll('option').length > 1 ? [field('Model provider', provider, 'For new conversations; their models are in the picker under the box. DeepSeek uses your DEEPSEEK_API_KEY (claude-deepseek-env.cmd) and the claude profile.')] : []),
@@ -805,7 +796,7 @@ export class ChatView {
         field('Personal instructions', file('instructions'), 'CLAUDE.md, sent to Claude in every conversation.'),
         field('settings.json', file('settings'), 'Claude Code’s own settings file.')]],
       ['Usage', [h('div.chat-set-note.chat-set-use-intro', { text: 'Plan usage limits for each profile.' }), ...usageCards.map((c) => c.card)]],
-      ['Remote', [this.remoteSection()]],
+      ['Remote', [this.remoteSection(), ...(signIn ? [signIn.remote] : [])]],
       ['Archived', [archived]],
     ];
     const phone = this.app.phoneUI?.settingsSection(field);
@@ -841,6 +832,54 @@ export class ChatView {
   // in. The manager below (her ask: "manage the folder permissions for each phone", "full access and
   // restricted to certain selected folder") keeps the accounts, what each may open and its phones
   // (phone-accounts.cjs). The switch is off by default; each time it's turned on the codes are new.
+  // Start at sign-in and what it opens (her asks, 2026-12-11 and 12): in General the start itself and whether
+  // Work's window shows; in Remote the Work accounts shared again then, and whether their windows show.
+  signInSettings(field) {
+    const sw = () => h('input.chat-set-switch', { type: 'checkbox', role: 'switch', disabled: true });
+    const start = sw(), show = sw(), remoteShow = sw();
+    const showRow = field('Show the window at sign-in', show, 'Off: Work waits in the tray. On: Work Chat opens on your screen.');
+    const remoteShowRow = field('Show Work Remote at sign-in', remoteShow, 'Off: the shared folders’ windows wait in the tray, each with its own icon. On: they open on your screen.');
+    const list = h('div.chat-set-start-list');
+    const off = h('div.chat-set-row.chat-set-start-off', null,
+      h('span.chat-set-note', { text: 'Start at sign-in is off, so these folders won’t be shared until you turn it on.' }),
+      h('button.btn.chat-set-btn', { type: 'button', onclick: (e) => { e.preventDefault(); save(() => window.cw.app.setSignIn(true)); } }, 'Turn on'));
+    let last = null;
+    const draw = (o) => {
+      last = o;
+      start.checked = o.on; show.checked = o.show; remoteShow.checked = o.remoteShow;
+      start.disabled = show.disabled = remoteShow.disabled = false;
+      const any = o.accounts.some((a) => a.share);
+      showRow.hidden = !o.on;
+      remoteShowRow.hidden = !o.on || !any;
+      off.hidden = o.on || !any;
+      list.replaceChildren(...(o.accounts.length ? o.accounts.map((a) => {
+        const box = sw();
+        box.checked = a.share; box.disabled = false;
+        box.onchange = () => save(() => window.cw.app.setSignInOptions({ account: a.id, share: box.checked }));
+        const row = field(a.name, box, a.folder + (a.sharing ? ' · shared now' : ''));
+        row.title = a.folder;
+        return row;
+      }) : [h('div.chat-set-note.chat-set-start-none', { text: 'No Work accounts on this PC yet. Run work-remote in a folder’s terminal and choose Create a Work account.' })]));
+    };
+    const read = () => window.cw.app.signInOptions().then(draw);
+    // Each change is read back, so a switch shows what Windows and Work kept; a failed one goes back.
+    const save = async (change) => {
+      start.disabled = show.disabled = remoteShow.disabled = true;
+      try { await change(); await read(); } catch (e) { this.report(e); await read().catch(() => { if (last) draw(last); }); }
+    };
+    start.onchange = () => save(() => window.cw.app.setSignIn(start.checked));
+    show.onchange = () => save(() => window.cw.app.setSignInOptions({ show: show.checked }));
+    remoteShow.onchange = () => save(() => window.cw.app.setSignInOptions({ remoteShow: remoteShow.checked }));
+    showRow.hidden = remoteShowRow.hidden = off.hidden = true;
+    read().catch((e) => this.report(e));
+    return {
+      general: [field('Start at sign-in', start, 'Work starts when you sign in to Windows.'), showRow],
+      remote: h('div.chat-set-start', null,
+        h('div.chat-set-row.chat-set-start-top', null, h('span.chat-set-text', null, h('span.chat-set-label', { text: 'Work Remote: share at sign-in' }),
+          h('span.chat-set-note', { text: 'These folders are shared again each time you sign in to Windows, so your other PC can connect after a restart. It still needs the connection code, the account name and the password.' }))),
+        list, off, remoteShowRow),
+    };
+  }
   remoteSection() {
     const box = h('div.chat-set-remote');
     if (this.away || this.controlled() || !window.cw.chat.phone) {

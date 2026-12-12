@@ -119,6 +119,15 @@ test('host only persists a salted hash; client history returns metadata and save
     store = storeRemoteAccounts(dir, storage, same);
     assert.deepEqual(identity(store.identity()), publicKey);
     assert.deepEqual(Object.keys(store.accounts()[0]), ['id', 'folder', 'name', 'created']);
+    // Share at sign-in: off until she turns it on, kept on disk, and off again without a trace.
+    const sharedId = store.accounts()[0].id;
+    assert.equal(store.signIn(sharedId), false);
+    store.setSignIn(sharedId, true);
+    assert.equal(store.signIn(sharedId), true);
+    assert.equal(storeRemoteAccounts(dir, storage, same).signIn(sharedId), true, 'Not kept on disk.');
+    store.setSignIn(sharedId, false);
+    assert.equal(store.signIn(sharedId), false);
+    assert.throws(() => store.setSignIn('missing', true), /no longer exists/);
     const [entry] = store.history();
     assert.deepEqual(Object.keys(entry), ['id', 'host', 'folder', 'account', 'lastUsed']);
     assert.equal(store.credentials(entry.id).password, password);

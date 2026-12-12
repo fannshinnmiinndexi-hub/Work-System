@@ -748,5 +748,8 @@ class App {
     await app.files.openFile(ws + sep + info.argOpen.replace(/[\\/]/g, sep));
   }
   app.updateMaxButtons();
-  if (info.argRemote) app.remote.open();
+  if (info.argRemote) {
+    const opened = app.remote.open();
+    if (info.argShare) opened.then(() => window.cw.remote.shareAtSignIn()).catch(console.error); // main shares it (remote-workspace.cjs)
+  }
 })();
