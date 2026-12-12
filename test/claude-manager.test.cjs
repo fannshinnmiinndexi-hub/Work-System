@@ -111,7 +111,7 @@ test('launches from Work add pop-up hooks that fire at once and need no shell', 
   const launch = manager.prepareLaunch(select(manager, 'lite'), undefined, helper);
   t.after(launch.cleanup);
   const { hooks, enabledPlugins } = read(value(launch.args, '--settings'));
-  assert.deepEqual(enabledPlugins, { 'active@test': false }, 'the mode settings are kept');
+  assert.deepEqual(enabledPlugins, { 'active@test': false, 'plugin@test': false }, 'the mode settings are kept, and name every plugin');
   const alert = kind => ({ type: 'command', command: helper, args: ['--terminal-alert', kind], timeout: 5 });
   assert.deepEqual(hooks, {
     PermissionRequest: [{ hooks: [alert('permission')] }],
@@ -461,7 +461,7 @@ test('lite, minimal and dreaming are her own: listed from her folder, renamed an
 test('the tool list: Work\'s own, with what Claude Code reports added, asked once per claude.exe', async t => {
   const asked = [];
   let reports = ['Task', 'Read', 'BrandNew', 'mcp__x__y'];
-  const { manager, put } = fixture(t, { probeTools: async exe => { asked.push(exe); return reports.filter(n => !n.startsWith('mcp__')); } });
+  const { manager, put } = fixture(t, { probeTools: async exe => { asked.push(exe); return { tools: reports.filter(n => !n.startsWith('mcp__')), skills: ['new-bundled', 'anthropic-skills:new'] }; } });
   const ids = () => manager.load().catalog.tools.map(t => t.id);
   // No claude.exe: Work's list, nothing asked.
   const builtin = ids();
@@ -477,6 +477,11 @@ test('the tool list: Work\'s own, with what Claude Code reports added, asked onc
   assert.deepEqual(now.find(t => t.id === 'BrandNew'), { id: 'BrandNew', note: 'Reported by Claude Code' });
   assert(!now.some(t => t.id === 'Task') && now.some(t => t.id === 'Agent') && now.some(t => t.id === 'AskUserQuestion'));
   assert.deepEqual(now.map(t => t.id), [...now.map(t => t.id)].sort((a, b) => a.localeCompare(b)));
+  // Its bundled skills too, so a mode can turn off one that came with a new Claude Code.
+  const bundled = manager.load();
+  assert.deepEqual(bundled.catalog.skills.filter(s => s.id.endsWith('new') || s.id === 'new-bundled'), [
+    { id: 'new-bundled', group: 'Bundled' }, { id: 'anthropic-skills:new', group: 'Anthropic' }]);
+  assert.equal(presetOf(bundled, 'lite').skills['new-bundled'], 'off');
   // A mode can use it.
   manager.prepareLaunch(select(manager, 'minimal', { tools: ['Read', 'BrandNew'] })).cleanup();
   ids(); await manager.toolsReady();
@@ -547,4 +552,158 @@ test('a Chat launch whose ticks went stale starts with what this folder has', t 
   t.after(mine.cleanup);
   assert.equal(value(mine.args, '--tools'), 'Read');
   assert.deepEqual(read(value(mine.args, '--mcp-config')).mcpServers ? Object.keys(read(value(mine.args, '--mcp-config')).mcpServers) : ['lite'], ['lite']);
+});
+
+// Her report: "slash cmd can get the cmd that are not ticked in the Claude Code manager … only tools and
+// skills, connectors, and so on, that are selected would be on. That's also for new skills and new slash cmd."
+// Claude Code loads what a mode's settings don't name, so they name everything.
+test('skills, commands and plugins added after a mode was saved are off in it, until ticked', t => {
+  const { manager, put, modeDir, home } = fixture(t);
+  manager.savePreset(select(manager, 'lite', { id: 'mine', skills: { user: 'on' } }));
+  manager.savePreset(select(manager, 'full', { id: 'all' }));
+  const settings = id => read(path.join(modeDir, id, 'settings.json'));
+  // Dreaming's own settings don't name this one: it loads it now, and goes on doing so.
+  put('.claude/skills/before/SKILL.md', '# before');
+  assert.equal(manager.syncModes(), true);
+  assert.equal(settings('dreaming').skillOverrides.before, 'on');
+  assert.equal(settings('dreaming').skillOverrides.user, 'user-invocable-only', 'What it named stays.');
+  assert.equal(settings('mine').skillOverrides.before, 'off');
+  assert.equal(settings('mine').skillOverrides.user, 'on');
+  assert.equal(manager.syncModes(), false, 'Written again with nothing new.');
+  // New since.
+  put('.claude/skills/later/SKILL.md', '# later');
+  put('.claude/skills/synced/account/report/SKILL.md', '# report');
+  put('.claude/commands/git/commit.md', 'Commit');
+  put('.claude/plugins/installed_plugins.json', { plugins: { 'plugin@test': [], 'fresh@test': [] } });
+  put('.claude/settings.json', { enabledPlugins: { 'active@test': true, 'fresh@test': true } });
+  const loaded = manager.load();
+  assert.deepEqual(loaded.catalog.skills.find(s => s.id === 'git:commit'), { id: 'git:commit', group: 'Your commands' });
+  for (const id of ['later', 'git:commit', 'anthropic-skills:report']) {
+    assert.equal(presetOf(loaded, 'dreaming').skills[id], 'off', id + ' shows as ticked.');
+    assert.equal(presetOf(loaded, 'full').skills[id], 'on', 'A full session has everything.');
+  }
+  assert(!presetOf(loaded, 'dreaming').plugins.includes('fresh@test') && presetOf(loaded, 'full').plugins.includes('fresh@test'));
+  assert.equal(manager.syncModes(), true);
+  for (const id of ['mine', 'lite', 'dreaming']) {
+    const s = settings(id);
+    assert.deepEqual([s.skillOverrides.later, s.skillOverrides['git:commit'], s.skillOverrides['anthropic-skills:report'], s.enabledPlugins['fresh@test']],
+      ['off', 'off', 'off', false], id);
+  }
+  assert(!fs.existsSync(path.join(modeDir, 'all', 'settings.json')), 'A mode saved from a full session as it is stays one.');
+  // A folder's own skills and commands, known only at launch.
+  put('proj/.claude/skills/local/SKILL.md', '# local');
+  put('proj/.claude/commands/here.md', 'Here');
+  for (const id of ['dreaming', 'mine']) {
+    const launch = manager.prepareLaunch(select(manager, id), path.join(home, 'proj'));
+    const s = read(value(launch.args, '--settings')).skillOverrides;
+    launch.cleanup();
+    assert.deepEqual([s.local, s.here], ['off', 'off'], id);
+  }
+});
+
+test('Chat starts a saved mode as it is now: a skill newer than its lists is on in Full, off in the rest', t => {
+  const { manager, put } = fixture(t);
+  manager.syncModes(); // as Work does when it starts
+  const full = { ...select(manager, 'full'), saved: true }, lite = { ...select(manager, 'lite'), saved: true };
+  const unsaved = select(manager, 'full');
+  put('.claude/skills/later/SKILL.md', '# later');
+  const id = '00000000-0000-4000-8000-000000000001';
+  for (const raw of [full, unsaved]) {
+    const launch = manager.prepareLaunch(raw, undefined, undefined, { id });
+    launch.cleanup();
+    assert(!launch.args.includes('--settings'), 'A full session got settings of its own.');
+  }
+  const launch = manager.prepareLaunch(lite, undefined, undefined, { id });
+  const s = read(value(launch.args, '--settings'));
+  launch.cleanup();
+  assert.equal(s.skillOverrides.later, 'off');
+});
+
+test('modes stay in sync while Work runs; a preview never writes', async t => {
+  const { manager, put, modeDir } = fixture(t);
+  const stop = manager.keepInSync({ wait: 50, warn: () => {} });
+  t.after(stop);
+  const until = async (ok, what) => { for (let i = 0; i < 100; i++) { if (ok()) return; await new Promise(r => setTimeout(r, 50)); } assert.fail(what); };
+  const skills = () => read(path.join(modeDir, 'lite/settings.json')).skillOverrides;
+  await until(() => fs.existsSync(path.join(modeDir, 'manager-modes.json')), 'Not synced at the start.');
+  put('.claude/skills/later/SKILL.md', '# later');
+  await until(() => skills().later === 'off', 'A new skill was not turned off.');
+  put('.claude/commands/note.md', 'Note');
+  await until(() => skills().note === 'off', 'A new command was not turned off.');
+  const preview = fixture(t, { readOnly: true });
+  preview.manager.keepInSync({ wait: 1 })();
+  assert.throws(() => preview.manager.syncModes(), /preview/);
+});
+
+test('Replace puts the ticks in place of a mode: same name and commands, hand-made lines kept, the old one recycled', async t => {
+  const { manager, modeDir, recycled, recycle } = fixture(t);
+  manager.savePreset(select(manager, 'lite', { id: 'mine' }));
+  const [cmd] = manager.createCommand({ preset: 'mine', names: [{ name: 'claude-mine' }] });
+  const command = fs.readFileSync(cmd, 'utf8');
+  const script = path.join(modeDir, 'mine/claude-mine.ps1'), settings = path.join(modeDir, 'mine/settings.json');
+  fs.writeFileSync(script, fs.readFileSync(script, 'utf8').replace('if ($PSVersionTable', '# Added by hand\nif ($PSVersionTable'));
+  fs.writeFileSync(settings, JSON.stringify({ ...read(settings), outputStyle: 'hers' }));
+  const byHand = fs.readFileSync(script, 'utf8');
+  // Only a skill: the launcher isn't touched.
+  let out = await manager.replaceMode(select(manager, 'mine', { id: 'mine', skills: { user: 'on' } }));
+  assert.equal(presetOf(out, 'mine').skills.user, 'on');
+  assert.equal(read(settings).skillOverrides.user, 'on');
+  assert.equal(read(settings).outputStyle, 'hers');
+  assert.equal(fs.readFileSync(script, 'utf8'), byHand);
+  assert.equal(recycled.length, 1);
+  assert.equal(read(path.join(recycle, path.basename(recycled[0]), 'settings.json')).skillOverrides.user, 'off');
+  assert.deepEqual(fs.readdirSync(modeDir).filter(n => /replaced/.test(n)), [], 'The copy stayed in the modes folder.');
+  // Tools, servers, prompt and model, from another mode's ticks.
+  out = await manager.replaceMode(select(manager, 'minimal', { id: 'mine', tools: ['Read', 'Bash', 'ToolSearch'], mcp: ['work-browser', 'user'], model: 'haiku' }));
+  const now = presetOf(out, 'mine');
+  assert.deepEqual([now.tools, now.mcp, now.model, now.prompt, now.label], [['Read', 'Bash', 'ToolSearch'], ['work-browser', 'user'], 'haiku', 'mine', 'mine']);
+  assert.deepEqual(now.commands.map(c => c.name), ['claude-mine']);
+  assert.equal(fs.readFileSync(cmd, 'utf8'), command);
+  const text = fs.readFileSync(script, 'utf8');
+  assert.match(text, /'Read,Bash,ToolSearch'/);
+  assert.match(text, /'Read,Bash'/, 'its DeepSeek side');
+  assert.doesNotMatch(text, /Read,Grep/);
+  assert.match(text, /# Added by hand/);
+  assert.equal(text.match(/\$flags = @\('--tools'/g).length, 2);
+  assert.equal(fs.readFileSync(path.join(modeDir, 'mine/system-prompt.md'), 'utf8'), '# minimal');
+  assert.deepEqual(Object.keys(read(path.join(modeDir, 'mine/mcp.json')).mcpServers), ['work-browser', 'user']);
+  // A full session's ticks: everything, as Full has it.
+  out = await manager.replaceMode(select(manager, 'full', { id: 'mine' }));
+  const launch = manager.prepareLaunch(select(manager, 'mine'));
+  launch.cleanup();
+  assert.deepEqual(launch.args, []);
+  await assert.rejects(async () => manager.replaceMode(select(manager, 'lite', { id: 'full' })), /Bundled/);
+  await assert.rejects(async () => manager.replaceMode(select(manager, 'lite', { id: 'nope' })), /Unknown/);
+});
+
+test('Replace on a mode from her own folder keeps its launcher for a skill, and takes it over for a tool', async t => {
+  const { manager, modeDir, recycled } = fixture(t);
+  const script = path.join(modeDir, 'dreaming/claude-dreaming.ps1');
+  await manager.replaceMode(select(manager, 'dreaming', { id: 'dreaming', skills: { user: 'on' } }));
+  assert.equal(fs.readFileSync(script, 'utf8'), '# stock launcher');
+  assert.equal(read(path.join(modeDir, 'dreaming/settings.json')).skillOverrides.user, 'on');
+  assert.deepEqual(read(path.join(modeDir, 'manager-modes.json')).saved, []);
+  const out = await manager.replaceMode(select(manager, 'dreaming', { id: 'dreaming', tools: ['Read'] }));
+  assert.deepEqual(presetOf(out, 'dreaming').tools, ['Read']);
+  assert.equal(out.presets.filter(p => p.id === 'dreaming').length, 1);
+  assert.match(fs.readFileSync(script, 'utf8'), /'--tools', 'Read'/);
+  assert.equal(fs.readFileSync(path.join(modeDir, 'dreaming/system-prompt.md'), 'utf8'), '# dreaming');
+  assert.equal(recycled.length, 2);
+});
+
+test('a Replace that fails changes nothing', async t => {
+  let fail = true;
+  const { manager, modeDir } = fixture(t, { trashItem: async file => { if (fail) throw new Error('Recycle Bin unavailable'); fs.rmSync(file, { recursive: true }); } });
+  manager.savePreset(select(manager, 'lite', { id: 'mine' }));
+  const all = () => fs.readdirSync(modeDir, { recursive: true }).sort().map(n => { const f = path.join(modeDir, n); return [n, fs.statSync(f).isFile() ? fs.readFileSync(f, 'utf8') : '']; });
+  const before = all();
+  const ticks = select(manager, 'mine', { id: 'mine', tools: ['Read'] });
+  await assert.rejects(manager.replaceMode(ticks), /unavailable/);
+  assert.deepEqual(all(), before);
+  fail = false;
+  const rename = fs.renameSync;
+  t.mock.method(fs, 'renameSync', (from, to) => { if (String(to).endsWith('manager-modes.json')) throw new Error('disk full'); return rename(from, to); });
+  await assert.rejects(manager.replaceMode(ticks), /disk full/);
+  t.mock.restoreAll();
+  assert.deepEqual(all(), before);
 });

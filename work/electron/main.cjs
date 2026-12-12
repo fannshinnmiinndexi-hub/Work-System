@@ -1319,6 +1319,8 @@ function ringTerminal(record, kind, chat) {
 const previewClaude = !app.isPackaged && process.env.WORK_PREVIEW_CLAUDE_MANAGER === '1';
 const claudeHome = isolated && !previewClaude ? path.join(workData, 'claude-fixture') : os.homedir();
 const claudeManager = createManager({ workData, readOnly: isolated, trashItem: file => shell.trashItem(file), home: claudeHome });
+// Her modes' files name skills, commands and plugins added since as off (not in previews and tests: readOnly).
+if (!remoteOnly && isWin) app.whenReady().then(() => claudeManager.keepInSync());
 const claudeWorkspace = e => ownRecord(e).workspace;
 // Chat: the folder's Claude Code conversations and plan usage, read-only (chat-sessions.cjs), in
 // the profile Chat's settings pick: '' (~/.claude) or 'claudee' (~/.claudee, as claudee commands use).
@@ -1515,6 +1517,7 @@ app.on('will-quit', () => chatImages.close());
 // Chat's launch request is checked by chat-sessions.cjs chatSession: IDs, models, efforts, modes, folders.
 handleWork('claude-manager:load', e => claudeManager.load(claudeWorkspace(e)));
 handleWork('claude-manager:save', (e, preset) => claudeManager.savePreset(preset, claudeWorkspace(e)));
+handleWork('claude-manager:replace', (e, preset) => claudeManager.replaceMode(preset, claudeWorkspace(e)));
 handleWork('claude-manager:create-prompt', (e, request) => claudeManager.createPrompt(request, claudeWorkspace(e)));
 handleWork('claude-manager:commands', () => claudeManager.commands());
 handleWork('claude-manager:create-command', (e, request) => claudeManager.createCommand(request, claudeWorkspace(e)));

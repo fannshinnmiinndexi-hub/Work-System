@@ -521,7 +521,7 @@
       load: pass('claude-manager:load'),
       // Counted (launches): a sync asked before one ends may not know it yet (chat.js phoneSync).
       launch: (config, size, session) => { launches++; return call('claude-manager:launch', config, size, session).finally(() => { launches++; }); },
-      savePreset: pass('claude-manager:save'), createPrompt: pass('claude-manager:create-prompt'), commands: pass('claude-manager:commands'),
+      savePreset: pass('claude-manager:save'), replaceMode: pass('claude-manager:replace'), createPrompt: pass('claude-manager:create-prompt'), commands: pass('claude-manager:commands'),
       createCommand: pass('claude-manager:create-command'), renameMode: pass('claude-manager:rename-mode'), deleteMode: pass('claude-manager:delete-mode'),
       renameCommand: pass('claude-manager:rename-command'), deleteCommand: pass('claude-manager:delete-command'),
     },

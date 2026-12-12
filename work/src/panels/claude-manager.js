@@ -5,6 +5,7 @@ import { h, icon, popupMenu, leave } from '../icons.js';
 //   load()           -> { catalog, presets }   what a full session has, and the saved modes
 //   launch(config, size) -> starts Claude with the ticks in a new tab
 //   savePreset(p)    -> saves a set of ticks as a new mode
+//   replaceMode(p)   -> puts a set of ticks in place of the custom mode p.id (p.preset: the mode they started from)
 //   commands()       -> the names already in the command folder, to catch clashes
 //   createCommand({ preset, names }) -> writes <name>.cmd files in the command folder for that mode;
 //                       names: [{ name, kind: 'full' | 'short', deepseek, account: 'claudee' | undefined }]
@@ -254,6 +255,9 @@ export async function openClaudeManager(app, launchTab, launchUI = null) {
       tickSection('Plugins', 'plugins', cat.plugins),
       skillSection(), promptSection(), optionsSection());
     sections.scrollTop = top;
+    const from = presets.find((p) => p.id === c.preset), own = from && isCustom(from);
+    replaceBtn.disabled = readOnly || !presets.some(isCustom) || (own && !changed);
+    replaceBtn.title = own ? (changed ? `Put these ticks in place of "${from.id}"` : `Change some ticks to replace "${from.id}" with them`) : 'Put these ticks in place of one of your modes';
     cmd.textContent = commandFor(c, cat, presets.find(p => p.id === c.preset));
   }
 
@@ -264,10 +268,54 @@ export async function openClaudeManager(app, launchTab, launchUI = null) {
 
   async function save(name) {
     const p = { ...config(), id: name, label: name };
-    if (api?.savePreset) ({ catalog: cat, presets } = await api.savePreset(p));
+    if (api?.savePreset) { const d = await api.savePreset(p); ({ catalog: cat, presets } = d); app.chat?.modesChanged(d); }
     else presets.push(p);
     c = expand(presets.find(p => p.id === name), cat);
     changed = false; draw();
+  }
+
+  // What replacing mode p with these ticks changes in it, a line for each kind.
+  function changesTo(p) {
+    const was = expand(p, cat), lines = [];
+    const line = (label, before, now) => {
+      const diff = [...[...now].filter((x) => !before.has(x)).map((x) => '+ ' + x), ...[...before].filter((x) => !now.has(x)).map((x) => '− ' + x)];
+      if (diff.length) lines.push(`${label}: ${diff.length > 8 ? diff.slice(0, 7).join(', ') + `, and ${diff.length - 7} more` : diff.join(', ')}`);
+    };
+    const skills = (x) => new Set(cat.skills.filter((s) => x.skills[s.id] !== 'off').map((s) => s.id + (x.skills[s.id] === 'user' ? ' (only by /name)' : '')));
+    line('Built-in tools', was.tools, c.tools);
+    line('MCP and connectors', was.mcp, c.mcp);
+    line('Plugins', was.plugins, c.plugins);
+    line('Skills', skills(was), skills(c));
+    if (was.prompt !== c.prompt) lines.push(`System prompt: ${was.prompt} → ${c.prompt}`);
+    if (was.model !== c.model) lines.push(`Model: ${was.model} → ${c.model}`);
+    if (was.deepseek !== c.deepseek) lines.push(`DeepSeek: ${c.deepseek ? 'on' : 'off'}`);
+    return lines;
+  }
+
+  async function replaceMode(p) {
+    const changes = changesTo(p);
+    if (!changes.length) return app.toast(`"${p.id}" already has these ticks.`);
+    const pick = await app.choose({ title: `Replace the mode "${p.id}" with these ticks?`,
+      text: 'Its name and commands stay. The mode as it was goes to the Recycle Bin.', detail: changes.join('\n'), buttons: ['Cancel', 'Replace'] });
+    if (pick !== 1) return;
+    if (api?.replaceMode) {
+      try { const d = await api.replaceMode({ ...config(), id: p.id }); c.preset = p.id; applyLoad(d); }
+      catch (e) { return report(e); }
+    } else Object.assign(p, config(), { id: p.id, label: p.label });
+    c = expand(presets.find((x) => x.id === p.id), cat);
+    changed = false; draw();
+    app.toast(api?.replaceMode ? `Replaced "${p.id}".` : `"${p.id}" replaced for this preview only.`);
+  }
+
+  // Replace…: the mode the ticks started from; from a full session, which stays as it is, one picked from a list.
+  function replacePreset(e) {
+    const p = presets.find((x) => x.id === c.preset);
+    if (p && isCustom(p)) return replaceMode(p);
+    const at = e.currentTarget.getBoundingClientRect();
+    const menu = popupMenu(e.currentTarget, inOrder(presets).filter(isCustom).map((x) => ({ label: x.label, icon: 'sliders', action: () => replaceMode(x) })));
+    if (!menu) return;
+    menu.style.zIndex = '1600'; // above the manager
+    if (at.bottom + 4 + menu.offsetHeight > window.innerHeight - 8) menu.style.top = `${Math.max(8, at.top - menu.offsetHeight - 4)}px`; // no room under the button: over it
   }
 
   async function savePreset() {
@@ -362,6 +410,7 @@ export async function openClaudeManager(app, launchTab, launchUI = null) {
   function applyLoad(d, rename) {
     if (!d?.presets) return;
     cat = d.catalog; presets = d.presets;
+    app.chat?.modesChanged(d);
     if (rename?.from === c.preset) c.preset = rename.to;
     if (rename?.from === c.prompt) c.prompt = rename.to;
     const still = presets.find((p) => p.id === c.preset);
@@ -479,6 +528,7 @@ export async function openClaudeManager(app, launchTab, launchUI = null) {
     await app.choose({ title: 'Not connected yet', text: 'This is the command it would run:', detail: cmd.textContent, buttons: ['OK'] });
   }
 
+  const replaceBtn = h('button.btn', { type: 'button', onclick: replacePreset }, 'Replace…');
   const overlay = h('div.prompt-overlay.ccm-overlay', null,
     h('div.prompt-box.ccm-box', { role: 'dialog', 'aria-label': 'Claude Code manager' },
       h('div.ccm-top', null, h('div.prompt-title', { text: 'Claude Code manager' }), search),
@@ -491,7 +541,7 @@ export async function openClaudeManager(app, launchTab, launchUI = null) {
         h('button.btn', { type: 'button', onclick: savePreset, disabled: readOnly }, 'Save as mode…'),
         h('button.btn', { type: 'button', onclick: createCommand, disabled: readOnly }, 'Create command…'),
         h('span.ccm-spacer'),
-        h('button.btn', { type: 'button', onclick: done }, 'Cancel'),
+        replaceBtn,
         launchUI ? h('button.btn' + (launchTab ? '' : '.primary'), { type: 'button', onclick: (e) => launch(e, launchUI),
           title: 'A new Work Chat conversation with these tools' }, 'Launch in UI') : null,
         launchTab ? h('button.btn.primary', { type: 'button', onclick: (e) => launch(e, launchTab),

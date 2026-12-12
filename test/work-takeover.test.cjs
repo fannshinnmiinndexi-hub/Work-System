@@ -120,7 +120,9 @@ async function run() {
     assert.equal(await expanded.count(), 0, 'the manager opens with all sections collapsed');
     await manager.getByText('Built-in tools', { exact: true }).click();
     assert.equal(await expanded.count(), 1);
-    await manager.getByRole('button', { name: 'Cancel', exact: true }).click();
+    assert.equal(await manager.getByRole('button', { name: 'Replace…', exact: true }).isDisabled(), true, 'nothing to replace in a preview');
+    await moved.keyboard.press('Escape');
+    await manager.waitFor({ state: 'detached' });
     await openManager();
     await manager.waitFor({ state: 'visible' });
     assert.equal(await expanded.count(), 0, 'reopening the manager collapses previously open sections');

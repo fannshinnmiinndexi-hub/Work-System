@@ -88,14 +88,26 @@ export function slashOf(text) {
 }
 
 // What a mode turns off, so the "/" list leaves it out (Claude Code answers "Unknown command" for
-// it): its skills set 'off' (bundled ones like batch too), and the commands of plugins it leaves
-// off ("equity-research:earnings" when equity-research@… isn't on). config: a launch config
-// (claude-manager presetConfig, or one picked in the manager); catalog: claudeManager.load()'s.
-export function commandsOff(config, catalog) {
-  const off = new Set(Object.entries(config?.skills || {}).filter(([, s]) => s === 'off').map(([id]) => id.toLowerCase()));
-  const on = new Set(config?.plugins || []);
-  const offPlugins = new Set((catalog?.plugins || []).filter((p) => !on.has(p.id)).map((p) => String(p.id).split('@')[0].toLowerCase()));
-  return { has: (name) => off.has(name) || (name.includes(':') && offPlugins.has(name.split(':')[0])) };
+// it): its skills and command files not ticked (bundled ones like batch too), and the commands of
+// plugins it leaves off ("equity-research:earnings" when equity-research@… isn't on). One read from
+// disk (source 'user', 'project', 'plugin') that the ticks don't know is new since, so off too, as it
+// is at launch (claude-manager.cjs); a full session as it is (preset) has everything, new ones too.
+// config: a launch config (claude-manager presetConfig, or one picked in the manager); catalog and
+// preset (the mode the ticks started from): claudeManager.load()'s.
+export function commandsOff(config, catalog, preset = null) {
+  const skills = new Map(Object.entries(config?.skills || {}).map(([id, s]) => [id.toLowerCase(), s]));
+  const root = (id) => String(id).split('@')[0].toLowerCase();
+  const on = new Set((config?.plugins || []).map(root));
+  const offPlugins = new Set((catalog?.plugins || []).map((p) => root(p.id)).filter((id) => !on.has(id)));
+  const followsFull = !!preset && (preset.id === 'full' || preset.inheritSettings === true)
+    && Object.entries(config?.skills || {}).every(([id, s]) => (preset.skills === '*' ? 'on' : preset.skills?.[id] || 'off') === s);
+  return { has: (name, source = '') => {
+    if (skills.get(name) === 'off') return true;
+    const plugin = name.includes(':') ? name.split(':')[0] : '';
+    if (source === 'plugin') return offPlugins.has(plugin) || (!followsFull && !on.has(plugin));
+    if (source === 'user' || source === 'project') return !followsFull && !skills.has(name);
+    return !!plugin && offPlugins.has(plugin);
+  } };
 }
 
 // A text in pieces, [isCommand, text], for drawing slash commands in blue as the Claude app does:
