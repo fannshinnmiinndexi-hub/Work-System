@@ -653,7 +653,9 @@ async function run() {
       'A browser keypress leaves keyboard focus in the terminal.');
     const ids = () => work.evaluate(() => window.__app.browser.tabs.map(t => t.id));
     const prior = await ids(), form = prior.at(-1);
-    const windowsBefore = electron.windows().length;
+    // Without the blue border's window: it goes by itself once the agent is quiet.
+    const windowCountNow = () => electron.windows().filter(p => !p.url().includes('agent-frame.html')).length;
+    const windowsBefore = windowCountNow();
     const browserTabs = work.getByRole('tablist', { name: 'Browser tabs', exact: true }).getByRole('tab');
     const drag = async (from, to, fraction) => {
       const box = await to.boundingBox();
@@ -666,7 +668,7 @@ async function run() {
     assert.deepEqual(await ids(), prior);
     await browserTabs.last().dragTo(work.locator('.addr'));
     assert.deepEqual(await ids(), prior, 'Dropping outside the strip cancels the drag.');
-    assert.equal(electron.windows().length, windowsBefore);
+    assert.equal(windowCountNow(), windowsBefore);
     assert.equal(await terminalId(), priorTerminal);
     assert.match((await inspect()).elements.find(e => e.includes('"Search"')), /draft stays live/);
     await browserTabs.last().click({ button: 'middle' });

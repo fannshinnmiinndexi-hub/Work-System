@@ -26,6 +26,7 @@ const chatProfile = require('./chat-profile.cjs');
 const { pasteImages } = require('./paste-images.cjs');
 const { startDevServers } = require('./servers.cjs');
 const { startAgentBridge } = require('./agent-bridge.cjs');
+const { createAgentFrames, createTurns } = require('./agent-frame.cjs');
 const { startAgents } = require('./agents.cjs');
 const { createComputer } = require('./computer.cjs');
 const { createSignIn } = require('./sign-in.cjs');
@@ -751,7 +752,7 @@ const readOnly = new Set(['app:info', 'fs:readdir', 'fs:read', 'fs:read-piece', 
   'agents:status']);
 // A controlled host's browser panel opens, moves between and closes its pages for the PC in
 // control (remote-browser.cjs) and for Claude's tools; its own keyboard and mouse stay locked.
-const HOST_BROWSER = new Set(['browser:view', 'browser:active']);
+const HOST_BROWSER = new Set(['browser:view', 'browser:active', 'agent:panel']);
 function handleWork(channel, fn) {
   workHandlers.set(channel, fn);
   ipcMain.handle(channel, (e, ...args) => {
@@ -1579,7 +1580,17 @@ handleWork('claude-manager:launch', (e, config, size, session) => {
   catch (error) { launch.cleanup(); throw error; }
 });
 // Computer use (the work-computer tools): off until she turns it on in the browser panel's … menu.
-const computer = createComputer({ state, appearance, terminals, workExecutable,
+// The border while an agent uses the computer or a panel of Work's (agent-frame.cjs). Work's page says
+// where a panel in use is, and whether an agent's terminal asks her something.
+const agentFrames = createAgentFrames();
+const agentTurns = createTurns({ terminals,
+  asking: async token => {
+    const at = terminals.terminalForToken(token), win = at && windows.get(at.windowId)?.win;
+    return win && !win.isDestroyed() ? win.webContents.executeJavaScript(`window.__app?.agentAsking?.(${at.id})`) : null;
+  },
+  changed: (token, state, why) => { agentFrames.state(token, state, why); computer.waiting(token, state === 'waiting'); } });
+onWork('agent:panel', (e, name, rect) => agentFrames.placePanel(ownRecord(e), name, rect));
+const computer = createComputer({ state, appearance, terminals, workExecutable, frames: agentFrames, turns: agentTurns,
   inRemote: record => remote.controlled(record) || remote.mode(record) === 'remote' });
 // Start at sign-in (Settings › General): the Run key in the installed Work, a state field elsewhere.
 const signIn = createSignIn({ app, state, workExecutable, real: app.isPackaged && !isolated && !remoteOnly && isWin });
@@ -1611,6 +1622,7 @@ handleWork('computer:clear-approvals', () => computer.clearApprovals());
 handleWork('computer:settings', () => computer.settings());
 handleWork('computer:set-settings', (e, patch) => computer.setSettings({
   neverShare: Array.isArray(patch?.neverShare) ? patch.neverShare.slice(0, 100).map(String) : undefined,
+  notNow: Array.isArray(patch?.notNow) ? patch.notNow.slice(0, 100).map(String) : undefined,
   browserUse: typeof patch?.browserUse === 'boolean' ? patch.browserUse : undefined,
   approveAll: typeof patch?.approveAll === 'boolean' ? patch.approveAll : undefined,
 }));
@@ -1620,7 +1632,7 @@ handleWork('computer:clear-log', () => computer.clearLog());
 // Claude's browser and computer-use tools work through Work Remote too: Claude Code runs on the host,
 // and acts on the host's pages and screen while another PC controls it (her ask, 2026-12-03).
 const bridge = startAgentBridge({ workData, fixture: isolated ? workData : undefined, scripts: SCRIPTS, windows, terminals, servers,
-  computer, profiles: { list: () => miniProfiles().profileList(), open: openProfileTab, bookmarks: (p, q) => miniProfiles().profileBookmarks(p, q) },
+  computer, frames: agentFrames, turns: agentTurns, profiles: { list: () => miniProfiles().profileList(), open: openProfileTab, bookmarks: (p, q) => miniProfiles().profileBookmarks(p, q) },
   taskWindow: () => tasks, reveal: (record) => { if (record.win.isMinimized()) record.win.restore(); record.win.show(); record.win.focus(); } });
 const files = startFiles({ handleWork, isAppWindow, senderWindow, sameDir, scripts: SCRIPTS,
   canOperate: e => !remote.blocksLocal(recordOf(e.sender)),
@@ -1695,7 +1707,7 @@ workReady.catch(error => {
     quitIfIdle();
   } else console.error(error);
 });
-app.on('before-quit', () => { appQuitting = true; notifications.close(); computer.close(); tasks?.close(); });
+app.on('before-quit', () => { appQuitting = true; notifications.close(); computer.close(); agentTurns.close(); agentFrames.close(); tasks?.close(); });
 app.on('will-quit', () => {
   remote.shutdown();
   servers.stopAll();

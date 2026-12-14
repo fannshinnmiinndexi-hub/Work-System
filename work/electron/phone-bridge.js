@@ -241,7 +241,7 @@
   // waits until the socket's 'switch' is read, so the order holds. One that doesn't open in 10 s is
   // dropped, and the phone stays on the socket; one that closes after the switch ends the line (4002),
   // and the phone connects again. Large messages go in chunks, each marked 'm' (more follows) or 'e'.
-  const CHUNK = 60000, HIGH_WATER = 1 << 20, MAX_FRAME = 64 * 1024 * 1024, MAX_QUEUED = 2 * MAX_FRAME, DIRECT_WAIT = 10000;
+  const CHUNK = 60000, HIGH_WATER = 1 << 20, MAX_FRAME = 64 * 1024 * 1024, MAX_QUEUED = 2 * MAX_FRAME, DIRECT_WAIT = 20000;
   let D = null; // the attempt: { ws, pc, channel, out, queued, incoming, pending, held, heldBytes, opened, switchedIn, timer }
   window.__phoneLink = () => (D?.opened ? 'direct' : 'socket'); // which way this phone's messages go (the tests)
   function direct(mine, opts) {

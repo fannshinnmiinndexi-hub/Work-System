@@ -17,7 +17,7 @@ function compileLauncher(output, source = 'minibrowser.cs') {
 module.exports = function compileMcp(output) {
   const compiler = path.join(process.env.WINDIR || 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
   if (!fs.existsSync(compiler)) throw new Error('The Windows .NET Framework 4.x C# compiler is missing: ' + compiler);
-  execFileSync(compiler, ['/nologo', '/target:exe', '/platform:x64', '/optimize+', '/reference:System.Web.Extensions.dll',
+  execFileSync(compiler, ['/nologo', '/target:exe', '/platform:x64', '/optimize+', '/unsafe', '/reference:System.Web.Extensions.dll',
     '/out:' + output, path.resolve(__dirname, '..', 'mcp', 'work-mcp.cs')], { stdio: 'inherit', windowsHide: true });
 };
 

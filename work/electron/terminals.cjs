@@ -12,6 +12,11 @@ const { pasteImages } = require('./paste-images.cjs');
 
 const isWin = process.platform === 'win32';
 
+// What the user typed into a terminal, without the terminal's own reports (focus, mouse, keys
+// that only move the cursor).
+const typed = data => String(data).replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').replace(/\x1bO./g, '')
+  .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?/g, '').length > 0;
+
 function whichSync(cmd) {
   try {
     const system = process.env.SystemRoot || 'C:\\Windows';
@@ -140,6 +145,13 @@ function startTerminals({ handleWork, onWork, ownRecord, env, agentBin, notify, 
     const send = (channel, payload) => {
       if (!ptys.has(id)) return;
       if (channel === 'pty:data') {
+        entry.lastOutput = Date.now();
+        // Claude Code's title: a moving dot (braille) while it works, ✳ when it's done. The ✳ counts
+        // only after a dot was seen: an older one showed ✳ all along.
+        for (const [, title] of String(payload).matchAll(/\x1b\][02];([^\x07\x1b]*)/g)) {
+          if (/^[\u2800-\u28ff]/.test(title)) { if (!entry.titleBusy) entry.busyAt = Date.now(); entry.titleBusy = true; }
+          else if (title.startsWith('✳') && entry.titleBusy) { entry.titleBusy = false; entry.doneAt = Date.now(); }
+        }
         entry.output += payload;
         // Its last 64 KB; once cut, the other side draws it from this PC's screen instead (cut).
         if (entry.output.length > HISTORY) { entry.output = entry.output.slice(-HISTORY); entry.cut = true; }
@@ -196,6 +208,7 @@ function startTerminals({ handleWork, onWork, ownRecord, env, agentBin, notify, 
     const entry = ownPty(e, id);
     if (!entry || entry.exited) return;
     entry.p.write(data);
+    if (typed(data)) entry.typedAt = Date.now();
     for (const listener of inputListeners) { try { listener(entry.token, data); } catch (error) { console.error('[pty] input listener:', error.message); } }
   });
   onWork('pty:resize', (e, id, cols, rows) => {
@@ -228,6 +241,12 @@ function startTerminals({ handleWork, onWork, ownRecord, env, agentBin, notify, 
       for (const [id, entry] of ptys) if (entry.token === token && !entry.exited) return { id, windowId: entry.windowId };
       return undefined;
     },
+    // When the live terminal with this token last wrote, when its Claude Code last said it started
+    // working and was done, and when she last typed there; undefined once it's gone (agent-frame.cjs createTurns).
+    activity(token) {
+      for (const entry of ptys.values()) if (entry.token === token && !entry.exited) return { at: entry.lastOutput || 0, busyAt: entry.busyAt || 0, doneAt: entry.doneAt || 0, typedAt: entry.typedAt || 0 };
+      return undefined;
+    },
     onInput(listener) { inputListeners.add(listener); return () => inputListeners.delete(listener); },
     // The window of the terminal with this process ID, or undefined.
     windowOfPid: pid => [...ptys.values()].find(entry => !entry.exited && entry.p.pid === pid)?.windowId,
@@ -241,4 +260,4 @@ function startTerminals({ handleWork, onWork, ownRecord, env, agentBin, notify, 
   };
 }
 
-module.exports = { startTerminals, whichSync, defaultShell, remotePaste, fitRemoteImage, REMOTE_IMAGE, REMOTE_IMAGE_BASE64 };
+module.exports = { startTerminals, typed, whichSync, defaultShell, remotePaste, fitRemoteImage, REMOTE_IMAGE, REMOTE_IMAGE_BASE64 };

@@ -1,5 +1,25 @@
 # Changelog
 
+## 3.3.8 — 2026-12-14
+
+- Computer use: text an agent types into Windows 11's Notepad arrives as written. Work sent 20 characters at a time, and Notepad, which looks each one up late, turned the waiting ones into copies of the last ("Typed by the agent" became "Typed" and a row of spaces). Each character now waits until the one before shows in the field, also when the PC is busy, and one the app drops is sent again. Where a field can't be read, there is a short pause after each.
+- Computer use: after typing, Work reads the field back where it can. If it says something else (autocorrect, formatting, lost characters), the agent is told to look before going on. It was told only how many characters were sent.
+- Computer use: a Tab or Enter in the text can no longer carry typing on into a password field. Only the field it started in was checked.
+- Computer use: typing a long text no longer runs into a 30-second limit, and the agent keeps the mouse and keyboard until it is done.
+
+## 3.3.7 — 2026-12-13
+
+- A border shows while an agent is at work, so you know not to interrupt it: around every screen from its first action on the computer, and a slim one around a panel of Work's while it works there: the browser, Terminal when it runs a command, Files when it opens something. Light flows around it, and it goes when the agent finishes its reply, its terminal closes, or you stop it. It never takes the mouse or the typing focus, and agents' screenshots don't show the screen's border (other screenshots and recordings may leave it out too).
+- Its colour says what the agent needs from you. Blue: it's working. Amber: it's waiting for you, for a permission, a question or a sign-in. One soft green pulse: it has finished.
+- Its label names the agent and the app: "Claude is using Notepad". With several agents there is a line for each, those waiting for you first.
+- A soft ring lands on the button an agent is about to press, just before it does, on the screen and in the browser panel. Each press takes about a third of a second longer for it.
+- A "not now" list, in Agent tools: choose apps such as Cubase, and while one is in front, agents ask before they use the computer. **Go ahead** holds until the agent finishes that reply; after **Not now** it doesn't ask again while that app stays in front. Looking (screenshots) doesn't ask.
+- The pop-up with **Stop** stays until the agent finishes its reply, also when it works without the mouse and keyboard, and says when the agent is waiting for you.
+- Agents can close Work Chat's whole right side at once, and open it again with the same panels (`work_panel`, panel `right`).
+- Work Remote and Work Chat Android give a direct connection 20 seconds to open instead of 10 before they stay on the relay, so a slow first answer no longer leaves a session on the slower path.
+- Agents' tools: a large reply, such as a screenshot, could lose a piece on its way to an agent that was busy. All of it now arrives.
+- Work Chat: selecting text in a reply and pressing **Quote** quickly could quote only part of it. A selection still being made no longer brings the Quote bar up.
+
 ## 3.3.6 — 2026-12-13
 
 - Dreaming: a suggestion card you added or declined no longer comes back. When a suggestion in a wrap-up's file had two `Status:` lines, Add said "Added." but the same card returned, and for profile lines and milestones each Add wrote them again. One suggestion is now one card, its first `Status:` line counts, and deciding it takes out any others, for profile lines, people and milestones.

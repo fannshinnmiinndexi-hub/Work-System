@@ -254,3 +254,19 @@ test('pointer and keys are refused before anything is sent: other apps, Work, th
   assert.deepEqual(watch, { watching: true, hooked: true }, 'The watch for her own input starts');
   assert.deepEqual(await helper.request('watch', { on: false }), { watching: false, hooked: false });
 });
+
+// For the ring before a press and her "not now" list (3.3.7).
+test('aim says what a press would hit and sends nothing; front names the app in front', async () => {
+  const { elements } = await helper.request('inspect', { hwnd: A.hwnd });
+  const box = elements.find(e => e.role === 'Button' && e.name === 'Fixture action').rect;
+  const at = { x: box[0] + Math.round(box[2] / 2), y: box[1] + Math.round(box[3] / 2) };
+  const before = await helper.request('cursor'), clicks = printed.get(A.hwnd);
+  const aimed = await helper.request('pointer', { op: 'click', aim: true, bring: A.hwnd, ...at, allow: [A.exe], hidePids: [] });
+  assert.deepEqual([aimed.app, aimed.done, aimed.box], ['desktop-fixture', undefined, box], "The button's own place");
+  assert.equal((await helper.request('pointer', { op: 'click', aim: true, ...at, allow: [B.exe], hidePids: [] })).refused, 'not-allowed', 'The checks are those of a press');
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.equal(printed.get(A.hwnd), clicks, 'Nothing was pressed');
+  const front = await helper.request('front');
+  assert.deepEqual([front.app, front.exe.toLowerCase(), front.refused], ['desktop-fixture', A.exe.toLowerCase(), undefined]);
+  assert.deepEqual(await helper.request('cursor'), before, 'The pointer stays where it is');
+});

@@ -366,6 +366,7 @@ export class BrowserPanel {
                 : 'Agents can ask to see or use other apps; each app needs your OK in a pop-up, and moving the mouse stops them.') + using }),
             on ? h('div.at-switch-row.at-sub', null, h('span.at-name', { text: 'Approve every app' }), allToggle) : null,
             on ? h('div.at-note', { text: all ? 'On: no pop-up to OK an app. Apps you never share and Work’s own windows stay out.' : 'Off: each app needs your OK.' }) : null,
+            on ? this.notNowPart(settings.notNow, render) : null,
             h('div.at-links', null,
               h('button.at-link', { type: 'button', text: 'Apps…', onclick: async () => { await this.computerApps(); render(); } }),
               h('button.at-link', { type: 'button', text: 'Activity…', onclick: () => this.computerActivity() }))));
@@ -374,6 +375,32 @@ export class BrowserPanel {
       };
       render();
     });
+  }
+
+  // Her "not now" list (her ask, 2026-12-13), in Agent tools: apps such as Cubase; while one is in front,
+  // agents ask before they use the computer.
+  notNowPart(list, render) {
+    const save = async (next) => { await window.cw.computer.setSettings({ notNow: next }).catch((error) => this.app.toast(error.message)); render(); };
+    const names = list.map((program) => h('span.at-chip', null, program.replace(/\.exe$/, ''),
+      iconButton('x', `Take ${program} off the list`, () => save(list.filter((x) => x !== program)), { size: 13 })));
+    const add = h('button.at-link', { type: 'button', text: 'Add an app…', onclick: async () => {
+      const name = await this.pickApp('Not now', 'While it is in front, agents ask before they use the computer. Pick an open app, or type its program file.', (a) => !list.includes(a.program.toLowerCase()));
+      if (!name) return;
+      const next = await window.cw.computer.setSettings({ notNow: [...list, name] }).catch(() => null);
+      if (!next || next.notNow.length === list.length) this.app.toast("That isn't a program file name, or it's on the list already");
+      render();
+    } });
+    return h('div.at-notnow', null, h('div.at-switch-row.at-sub', null, h('span.at-name', { text: 'Not now' }), add),
+      names.length ? h('div.at-chips', null, ...names) : null,
+      h('div.at-note', { text: names.length ? 'While one of these is in front, agents ask before they use the computer.' : 'Choose apps you don’t want to be interrupted in: while one is in front, agents ask before they use the computer.' }));
+  }
+
+  // An open app's program file, or one typed; undefined if she went back.
+  async pickApp(title, text, offer) {
+    const running = await window.cw.computer.runningApps().catch(() => []);
+    const open = running.filter(offer).slice(0, 12);
+    const pick = await this.app.choose({ title, text, buttons: [...open.map((a) => a.app), 'Type a name…', 'Back'] });
+    return pick === open.length ? await this.app.prompt('Program file, e.g. Weixin.exe') : open[pick]?.program;
   }
 
   // Computer use's apps: approvals now, browsers, and her never-shared list.
@@ -403,13 +430,7 @@ export class BrowserPanel {
           buttons: ['Let them', 'Cancel'] });
         if (ok === 0) await window.cw.computer.setSettings({ browserUse: true });
       } else if (action === 'Never share an app…') {
-        const running = await window.cw.computer.runningApps().catch(() => []);
-        const open = running.filter((a) => !a.neverShared);
-        const pick = await this.app.choose({ title: 'Never share an app',
-          text: 'Agents will never see or use it, whatever they ask. Pick an open app, or type its program file.',
-          buttons: [...open.slice(0, 12).map((a) => a.app), 'Type a name…', 'Back'] });
-        let name = open[pick]?.program;
-        if (pick === Math.min(open.length, 12)) name = await this.app.prompt('Program file, e.g. Weixin.exe');
+        const name = await this.pickApp('Never share an app', 'Agents will never see or use it, whatever they ask. Pick an open app, or type its program file.', (a) => !a.neverShared);
         if (name) {
           const next = await window.cw.computer.setSettings({ neverShare: [...settings.neverShare, name] });
           this.app.toast(next.neverShare.length > settings.neverShare.length ? 'Never shared: ' + next.neverShare.at(-1) : "That isn't a program file name, or it's on the list already");

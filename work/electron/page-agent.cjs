@@ -429,7 +429,8 @@ function pageAgent(a) {
           // Listens for the press, so a click that never arrives fails loudly (click).
           globalThis.__workClickHeard = false;
           view.addEventListener('mousedown', () => { globalThis.__workClickHeard = true; }, { capture: true, once: true });
-          return { desc: describe(e), count: r.count, ...point };
+          // box: the part of it in view, like the point from the corner of the whole page's view.
+          return { desc: describe(e), count: r.count, ...point, box: [point.x - (x - left), point.y - (y - top), right - left, bottom - top] };
         }
       }
     }
@@ -664,11 +665,15 @@ function sendInput(target, signal) {
   };
 }
 
-async function click(page, command) {
+// `aim(hit)`: shows her where it's about to press (agent-bridge.cjs); true if that took a moment, in
+// which the page may have moved: the control is found again.
+async function click(page, command, aim) {
   const target = page.content;
   const before = target.getURL();
   const { result: spot, navigated } = await settled(target, () => page.withSurface(async signal => {
-    const hit = await inPageOrThrow(target, { action: 'locate', ref: command.ref, text: command.text, selector: command.selector, nth: command.nth });
+    const locate = () => inPageOrThrow(target, { action: 'locate', ref: command.ref, text: command.text, selector: command.selector, nth: command.nth });
+    let hit = await locate();
+    if (hit.desc && await aim?.(hit)) { signal.throwIfAborted(); hit = await locate(); }
     if (!hit.desc) return hit;
     const send = sendInput(target, signal);
     const point = { x: hit.x, y: hit.y };

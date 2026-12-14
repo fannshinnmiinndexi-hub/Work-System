@@ -11,6 +11,7 @@ import { RemoteUI } from './remote/remote.js';
 import { createWorkspaceMirror } from './remote/workspace.js';
 import { ChatView } from './chat/chat.js';
 import { phoneHost, startPhone } from './phone.js';
+import { AgentPanels } from './agent-panels.js';
 
 const TITLES = { files: 'Files', terminal: 'Terminal', browser: 'Browser' };
 
@@ -25,6 +26,7 @@ class App {
     this.terminal = new TerminalPanel(this);
     this.browser = new BrowserPanel(this);
     this.ctrl = { files: this.files, terminal: this.terminal, browser: this.browser };
+    this.agentPanels = new AgentPanels(this);
     this.chatOn = false;
     this.chat = new ChatView(this);
     this.buildTitlebar();
@@ -460,7 +462,18 @@ class App {
   }
 
   // An agent's work_panel (agent-bridge.cjs): a panel shown or hidden for her, her typing left where it is.
+  // 'right': all of them at once, on Chat's right; opened again, those it last closed.
   agentPanel(name, op) {
+    if (name === 'right') {
+      if (!this.chatOn) throw new Error('Only Work Chat has a right side, and it isn\'t showing: name files, terminal or browser.');
+      const open = op === 'open' || (op === 'toggle' && !this.chat.rightOpen);
+      if (open !== this.chat.rightOpen) {
+        const panels = open ? (this.chatPanels.length ? this.chatPanels : this.rightClosed || ['files']) : this.chatPanels;
+        if (!open) this.rightClosed = [...panels];
+        for (const id of [...panels]) this.agentPanel(id, open ? 'open' : 'close');
+      }
+      return { panel: 'right', showing: this.chat.rightOpen, panels: this.chat.rightOpen ? [...this.chatPanels] : [] };
+    }
     const showing = () => !!this.api.getPanel(name) && (!this.chatOn || this.chat.rightOpen);
     const open = op === 'open' || (op === 'toggle' && !showing());
     // On a controlled host, the PC in control leads the layout: it's asked to do the same (remote/browser-mirror.js).
@@ -471,6 +484,13 @@ class App {
       if (name === 'browser' && !this.browser.mirroring) this.browser.ensureOne?.(undefined, false); // the host's own when mirroring
     } else this.closePanel(name);
     return { panel: name, showing: showing() };
+  }
+
+  // Whether the agent in this terminal waits for her (agent-frame.cjs createTurns): a question on its
+  // screen now, and when its last alert asked for something. Null for a terminal not here.
+  agentAsking(ptyId) {
+    const t = this.terminal.byPty(ptyId);
+    return t ? { question: this.chat.askingOn(t), askedAt: t.askedAt || 0 } : null;
   }
 
   // An agent's work_open_file (agent-bridge.cjs): a file in Files (at its line), a folder in the tree.
