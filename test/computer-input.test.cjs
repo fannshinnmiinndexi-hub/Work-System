@@ -8,6 +8,7 @@
 const assert = require('node:assert/strict');
 const { test, before, after } = require('node:test');
 const { spawn, execFileSync } = require('node:child_process');
+const fs = require('node:fs');
 const path = require('node:path');
 const { newRuntimeFixture } = require('../scripts/test-runtime.cjs');
 const { compileDesktop } = require('../scripts/compile-mcp.cjs');
@@ -87,6 +88,42 @@ test('a password field takes no typing, only keys that move', async () => {
   assert.equal((await helper.request('type', { text: 'leak', ...allow() })).refused, 'password');
   assert.equal((await helper.request('key', { chords: [{ mods: [], char: 'x' }], textual: true, ...allow() })).refused, 'password');
   assert.equal((await helper.request('key', { chords: [{ mods: [], vk: 0x09 }], textual: false, ...allow() })).done, true, 'Tab moves on');
+  // Nor when a Tab in the text leads into it.
+  await helper.request('pointer', { op: 'click', ...ui.centre('Fixture note'), ...allow() });
+  const into = await helper.request('type', { text: 'a\tleak', ...allow() });
+  assert.deepEqual([into.refused, into.typed], ['password', 2]);
+});
+
+// Windows 11's Notepad looks each character up late: sent ahead, they turned into copies of the last.
+test('Notepad gets every character as typed', { timeout: 120000 }, async t => {
+  const notepads = async () => (await helper.request('windows')).windows.filter(w => /\\notepad\.exe$/i.test(w.exe));
+  if ((await notepads()).length) return t.skip('Notepad is open: close it first, so the test stays out of its tabs.');
+  const name = 'work-typing-' + process.pid + '.txt', file = path.join(dir, name);
+  fs.writeFileSync(file, '');
+  spawn('notepad.exe', [file], { stdio: 'ignore' }).unref();
+  const pad = await until(async () => (await notepads()).find(w => w.title.includes(name)), 'Notepad did not show the test file.', 20000);
+  const use = { allow: [pad.exe], hidePids: [], bring: pad.hwnd };
+  const press = (...chords) => helper.request('key', { chords, ...use });
+  const titled = async () => (await notepads()).find(w => w.hwnd === pad.hwnd)?.title.includes(name);
+  await delay(1500);
+  try {
+    const lines = ['Typed by the agent. 你好', 'Is this right?  "Quoted" 1122, 好好学习 😀 ok', 'The quick brown fox jumps over the lazy dog. '.repeat(8) + 'end'];
+    for (let round = 0; round < 3; round++) {
+      for (const text of [...lines, lines.join('\n')]) {
+        assert.ok(await titled(), 'The test file is the tab in front');
+        assert.equal((await press({ mods: [0x11], char: 'a' }, { mods: [], vk: 0x2E })).done, true);
+        const began = Date.now();
+        const typed = await helper.request('type', { text, ...use }, 60000);
+        assert.deepEqual([typed.typed, typed.differs], [text.length, undefined]);
+        t.diagnostic(`${text.length} characters in ${Date.now() - began} ms`);
+        await press({ mods: [0x11], char: 's' });
+        await until(() => fs.readFileSync(file, 'utf8').replace(/\r\n?/g, '\n') === text, 'Notepad did not save what was typed: ' + JSON.stringify(fs.readFileSync(file, 'utf8')));
+      }
+    }
+  } finally {
+    // Saved and closed, so Notepad doesn't bring the test's tab back next time.
+    if (await titled()) { await press({ mods: [0x11], char: 's' }); await delay(500); await press({ mods: [0x11], char: 'w' }); }
+  }
 });
 
 test('a held key is released, and sent input is never taken for the user', async () => {

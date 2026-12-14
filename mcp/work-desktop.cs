@@ -131,6 +131,7 @@ internal static class WorkDesktop
             case "ping": return new Dictionary<string, object> { { "version", 1 }, { "pid", Process.GetCurrentProcess().Id } };
             case "displays": return Displays();
             case "windows": return ListWindows();
+            case "front": return FrontApp(PolicyOf(r));
             case "capture-window": return CaptureWindow(r);
             case "capture-screen": return CaptureScreen(r);
             case "inspect": return Inspect(r);
@@ -1015,6 +1016,36 @@ internal static class WorkDesktop
         return CheckWindow(GetForegroundWindow(), policy);
     }
 
+    // The app of the window in front, as the user sees it: nothing but its name and program.
+    private static object FrontApp(Policy policy)
+    {
+        var check = CheckWindow(GetForegroundWindow(), policy);
+        var result = new Dictionary<string, object>();
+        foreach (string key in new[] { "app", "exe" }) if (check.ContainsKey(key)) result[key] = check[key];
+        return result;
+    }
+
+    // The control at a point, for the ring that shows where a press will land. An app that doesn't
+    // answer soon gets none: the ring is then a circle at the point.
+    private static int[] ControlAt(int x, int y)
+    {
+        int[] box = null;
+        var worker = new Thread(() => {
+            try
+            {
+                var element = AutomationElement.FromPoint(new System.Windows.Point(x, y));
+                if (element == null) return;
+                var rect = element.Current.BoundingRectangle;
+                if (!rect.IsEmpty && !Double.IsInfinity(rect.Width) && rect.Contains(x, y))
+                    box = new[] { (int)Math.Round(rect.X), (int)Math.Round(rect.Y), (int)Math.Round(rect.Width), (int)Math.Round(rect.Height) };
+            }
+            catch (Exception) { }
+        });
+        worker.IsBackground = true;
+        worker.Start();
+        return worker.Join(250) ? box : null;
+    }
+
     private static bool FocusedIsPassword()
     {
         try
@@ -1442,6 +1473,14 @@ internal static class WorkDesktop
             var end = AtPoint(x2, y2, policy);
             if (end.ContainsKey("refused")) { end["end"] = true; return end; }
         }
+        // Before a press: the same checks, the window brought forward, and nothing sent. The press checks it all again.
+        if (Flag(r, "aim"))
+        {
+            var aim = new Dictionary<string, object> { { "app", target["app"] }, { "x", x }, { "y", y } };
+            int[] box = ControlAt(x, y);
+            if (box != null) aim["box"] = box;
+            return aim;
+        }
         Watch(true, false);
         var mods = Modifiers(r, "mods");
         switch (op)
@@ -1539,8 +1578,187 @@ internal static class WorkDesktop
         finally { Release(down); }
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct GUITHREADINFO { public int cbSize, flags; public IntPtr hwndActive, hwndFocus, hwndCapture, hwndMenuOwner, hwndMoveSize, hwndCaret; public RECT rcCaret; }
+    [DllImport("user32.dll")] private static extern bool GetGUIThreadInfo(uint thread, ref GUITHREADINFO info);
+    [DllImport("user32.dll", SetLastError = true)] private static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam, uint flags, uint timeout, out IntPtr result);
+    [DllImport("winmm.dll")] private static extern uint timeBeginPeriod(uint ms);
+    [DllImport("winmm.dll")] private static extern uint timeEndPeriod(uint ms);
+
+    private const int TypeGap = 30, TypeRest = 10, TypeAnswer = 5000, TypeShown = 1000;
+
+    // Waits until the app answers messages again. False: it didn't, for five seconds.
+    private static bool Answers()
+    {
+        var info = new GUITHREADINFO { cbSize = Marshal.SizeOf(typeof(GUITHREADINFO)) };
+        IntPtr to = GetGUIThreadInfo(0, ref info) && info.hwndFocus != IntPtr.Zero ? info.hwndFocus : GetForegroundWindow();
+        IntPtr ignored;
+        return to == IntPtr.Zero || SendMessageTimeout(to, 0, IntPtr.Zero, IntPtr.Zero, 0, TypeAnswer, out ignored) != IntPtr.Zero ||
+            Marshal.GetLastWin32Error() != 1460; // ERROR_TIMEOUT; else the window is gone, and the next check sees what is there
+    }
+
+    // Reads the characters before the caret as they are typed. Windows 11's Notepad takes key
+    // presses in before it looks up their characters, and then finds the newest one sent: anything
+    // sent ahead turns into copies of the last. No message tells when it has done so, and a fixed
+    // wait fails when the PC is busy, so where the field can be read, the next character waits until
+    // this one shows. Elsewhere, and in a field that changes what is typed, there is only the gap.
+    private sealed class Follower
+    {
+        private AutomationElement element;
+        private TextPattern field;
+        private string last; // what stood before the caret when last read
+        private int misses;
+        private bool showed; // the character before this one showed
+
+        public Follower()
+        {
+            TextPattern found = null;
+            var timer = Stopwatch.StartNew();
+            bool done = Within(1000, () =>
+            {
+                var focused = AutomationElement.FocusedElement;
+                object pattern;
+                if (focused == null || !focused.TryGetCurrentPattern(TextPattern.Pattern, out pattern)) return;
+                element = focused;
+                timer.Restart();
+                if ((last = Before((TextPattern)pattern, Reach)) != null) found = (TextPattern)pattern;
+                timer.Stop();
+            });
+            // A field this slow to read would take longer to follow than it is worth.
+            if (done && timer.ElapsedMilliseconds < 80) field = found;
+        }
+
+        private const int Reach = 12;
+
+        public bool Following { get { return field != null; } }
+        // Set by a miss: the character never came (nothing changed in a field that took the one
+        // before, and still has the focus), or the focus went to another field.
+        public bool Lost, Moved;
+
+        // Waits for `tail` (the last characters sent) to stand before the caret.
+        public bool Shows(string tail)
+        {
+            Lost = Moved = false;
+            bool shown = false;
+            string was = last ?? "", now = null;
+            // In a row of one character the last of it looks the same before it arrives, so the text
+            // must change too, unless a whole reach of them would hide that.
+            string added = Spaced(Char.IsLowSurrogate(tail[tail.Length - 1]) ? tail : tail.Substring(tail.Length - 1));
+            bool hidden = was.Length >= Reach && (was + added).EndsWith(was, StringComparison.Ordinal);
+            var pattern = field;
+            var timer = Stopwatch.StartNew();
+            Within(TypeShown + 500, () =>
+            {
+                while (!shown && !interrupted && timer.ElapsedMilliseconds < TypeShown)
+                {
+                    now = Before(pattern, Reach);
+                    if (now == null) return;
+                    shown = now.EndsWith(Spaced(tail), StringComparison.Ordinal) && (hidden || now != was);
+                    if (!shown) Thread.Sleep(2);
+                }
+            });
+            if (!shown && !interrupted)
+            {
+                bool same = false;
+                bool read = Within(1000, () => { same = Automation.Compare(element, AutomationElement.FocusedElement); });
+                Moved = read && !same;
+                // Of an emoji's two halves, the second may be the one that never came.
+                bool half = tail.Length == 2 && Char.IsLowSurrogate(tail[1]);
+                Lost = read && same && now != null && (half ? now.EndsWith(tail.Substring(0, 1), StringComparison.Ordinal) : showed && now == was);
+            }
+            last = now;
+            showed = shown;
+            misses = shown ? 0 : misses + 1;
+            if (misses == 2 || now == null) field = null;
+            return shown;
+        }
+
+        private static string Before(TextPattern pattern, int count)
+        {
+            var selection = pattern.GetSelection();
+            if (selection.Length != 1) return null;
+            var range = selection[0].Clone();
+            range.MoveEndpointByRange(TextPatternRangeEndpoint.Start, range, TextPatternRangeEndpoint.End);
+            range.MoveEndpointByUnit(TextPatternRangeEndpoint.Start, TextUnit.Character, -count);
+            return Spaced(range.GetText(-1));
+        }
+
+        private static string Spaced(string text)
+        {
+            var spaced = new StringBuilder(text.Length);
+            foreach (char c in text) spaced.Append(Char.IsWhiteSpace(c) ? ' ' : c);
+            return spaced.ToString();
+        }
+    }
+
+    // Runs UI Automation reads on a thread of their own: an app can hold one up. False: not done in time, or it failed.
+    private static bool Within(int ms, Action read)
+    {
+        bool done = false;
+        var worker = new Thread(() => { try { read(); done = true; } catch (Exception) { } });
+        worker.IsBackground = true;
+        worker.Start();
+        return worker.Join(ms) && done;
+    }
+
+    private static string Plain(string text)
+    {
+        var plain = new StringBuilder(text.Length);
+        foreach (char c in text) if (!Char.IsWhiteSpace(c) && !Char.IsControl(c)) plain.Append(c);
+        return plain.ToString();
+    }
+
+    // Whether the focused field reads as typed, spacing aside: the text before the caret, or the
+    // field's value where it doesn't say where the caret is. Null when it can't be told.
+    private static bool? ReadsAs(string text)
+    {
+        // A Tab may have moved to another field: only what came after it is in this one.
+        text = text.Substring(text.LastIndexOf('\t') + 1);
+        string want = Plain(text);
+        if (want.Length == 0) return null;
+        var field = AutomationElement.FocusedElement;
+        if (field == null || field.Current.IsPassword) return null;
+        string got;
+        object pattern;
+        if (field.TryGetCurrentPattern(TextPattern.Pattern, out pattern))
+        {
+            var selection = ((TextPattern)pattern).GetSelection();
+            if (selection.Length != 1) return null;
+            var before = selection[0].Clone();
+            before.MoveEndpointByRange(TextPatternRangeEndpoint.Start, before, TextPatternRangeEndpoint.End);
+            before.MoveEndpointByUnit(TextPatternRangeEndpoint.Start, TextUnit.Character, -(text.Length + 8));
+            got = Plain(before.GetText(-1));
+            if (got.EndsWith(want, StringComparison.Ordinal)) return true;
+        }
+        else if (field.TryGetCurrentPattern(ValuePattern.Pattern, out pattern))
+        {
+            got = Plain(((ValuePattern)pattern).Current.Value ?? "");
+            if (got.Contains(want)) return true;
+        }
+        else return null;
+        // An empty field, or Enter in the text: it may have been sent off, as in a chat.
+        if (got.Length == 0 || text.IndexOfAny(new[] { '\n', '\r' }) >= 0) return null;
+        return false;
+    }
+
+    // Gives the app a moment to show the text. True only when the field says something else.
+    private static bool ReadsDifferently(string text)
+    {
+        bool? same = null;
+        return Within(3000, () =>
+        {
+            for (int i = 0; i < 8; i++)
+            {
+                same = ReadsAs(text);
+                if (same != false) return;
+                Thread.Sleep(120);
+            }
+        }) && same == false;
+    }
+
     // Text as typed characters (Unicode, so any language, past the input method); line breaks as
-    // Enter, tabs as Tab. Sent in short runs, each after checking the window in front again.
+    // Enter, tabs as Tab. One character at a time, each once the one before shows and after
+    // checking the window in front again; after a Tab or Enter, the field too.
     private static object TypeCommand(Dictionary<string, object> r)
     {
         CheckInterrupted();
@@ -1549,30 +1767,61 @@ internal static class WorkDesktop
         if (front.ContainsKey("refused")) return front;
         if (FocusedIsPassword()) { var refused = Refused("password"); refused["app"] = front["app"]; return refused; }
         Watch(true, false);
-        string text = Text(r, "text") ?? "";
-        var run = new List<INPUT>();
-        int typed = 0, pending = 0;
-        for (int i = 0; i < text.Length; i++)
+        string text = (Text(r, "text") ?? "").Replace("\r\n", "\n");
+        int typed = 0, line = 0; // line: where the text since the last Tab or Enter starts
+        int field = 0; // where the text of the focused field starts, when an app moved on by itself
+        bool moved = false;
+        var follower = new Follower();
+        IntPtr allowed = IntPtr.Zero;
+        timeBeginPeriod(1); // or each short wait takes 16 ms
+        try
         {
-            char c = text[i];
-            if (c == '\r' && i + 1 < text.Length && text[i + 1] == '\n') continue;
-            if (c == '\n' || c == '\r') { run.Add(Key(0x0D, false)); run.Add(Key(0x0D, true)); }
-            else if (c == '\t') { run.Add(Key(0x09, false)); run.Add(Key(0x09, true)); }
-            else { run.Add(Unit(c, false)); run.Add(Unit(c, true)); }
-            pending++;
-            bool high = Char.IsHighSurrogate(c) && i + 1 < text.Length;
-            if ((run.Count >= 40 && !high) || i == text.Length - 1 || c == '\n' || c == '\r')
+            for (int i = 0; i < text.Length; i++)
             {
+                char c = text[i];
+                bool enter = c == '\n' || c == '\r', tab = c == '\t';
+                var run = new List<INPUT>();
+                if (enter || tab) { ushort vk = (ushort)(enter ? 0x0D : 0x09); run.Add(Key(vk, false)); run.Add(Key(vk, true)); }
+                else { run.Add(Unit(c, false)); run.Add(Unit(c, true)); }
                 CheckInterrupted();
-                var now = CheckWindow(GetForegroundWindow(), policy);
-                if (now.ContainsKey("refused")) { now["typed"] = typed; return now; }
+                IntPtr now = GetForegroundWindow();
+                if (now != allowed || now == IntPtr.Zero)
+                {
+                    var check = CheckWindow(now, policy);
+                    if (check.ContainsKey("refused")) { check["typed"] = typed; return check; }
+                    allowed = now;
+                }
+                if (moved && !enter && !tab)
+                {
+                    if (FocusedIsPassword()) { var refused = Refused("password"); refused["app"] = front["app"]; refused["typed"] = typed; return refused; }
+                    follower = new Follower();
+                    moved = false;
+                }
                 Inject(run);
-                run.Clear();
-                typed += pending;
-                pending = 0;
-                Thread.Sleep(c == '\n' || c == '\r' ? 60 : 12);
+                typed++;
+                if (!Answers()) throw new InvalidOperationException("The app stopped answering after " + typed + " of " + text.Length + " characters were sent. Look at what arrived before typing more.");
+                if (enter || tab) { moved = true; line = i + 1; Thread.Sleep(60); continue; }
+                // Half of a character outside the basic plane (an emoji) doesn't show on its own.
+                int from = Math.Max(line, i - 1);
+                if (Char.IsHighSurrogate(c) || !follower.Following) { Thread.Sleep(TypeGap); continue; }
+                string tail = text.Substring(from, i + 1 - from);
+                if (!follower.Shows(tail))
+                {
+                    if (follower.Moved) { moved = true; line = field = i + 1; }
+                    // Notepad drops a key now and then, as after an emoji and a space: once more, if it's still in front.
+                    else if (follower.Lost && GetForegroundWindow() == allowed)
+                    {
+                        CheckInterrupted();
+                        Inject(run);
+                        follower.Shows(tail);
+                    }
+                }
+                Thread.Sleep(TypeRest);
             }
         }
-        return new Dictionary<string, object> { { "done", true }, { "app", front["app"] }, { "typed", typed } };
+        finally { timeEndPeriod(1); }
+        var result = new Dictionary<string, object> { { "done", true }, { "app", front["app"] }, { "typed", typed } };
+        if (ReadsDifferently(text.Substring(field))) result["differs"] = true;
+        return result;
     }
 }

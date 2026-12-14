@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>Work: an agent is at work</title>
+<style>
+  /* The border while an agent uses the computer or a panel of Work's (agent-frame.cjs): a wide band,
+     strongest at the edge and then mostly see-through (her choice), that breathes, with light flowing
+     around it, and a label in the centre that breathes too. Shape after Claude in Chrome's, at a low frame rate. */
+  :root { --c: #2f6fec; --d: 42px; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; user-select: none; }
+  #frame { position: absolute; inset: 0; overflow: hidden; opacity: 0; transition: opacity .5s ease; }
+  #frame.on { opacity: 1; }
+  .glow, .swell, canvas { position: absolute; inset: 0; }
+  .glow { box-shadow: inset 0 0 calc(var(--d) * .8) color-mix(in srgb, var(--c) 80%, transparent), inset 0 0 calc(var(--d) * 2) color-mix(in srgb, var(--c) 38%, transparent), inset 0 0 calc(var(--d) * 4) color-mix(in srgb, var(--c) 20%, transparent), inset 0 0 calc(var(--d) * 6.5) color-mix(in srgb, var(--c) 11%, transparent); }
+  .swell { will-change: opacity; box-shadow: inset 0 0 calc(var(--d) * 1.3) color-mix(in srgb, var(--c) 75%, transparent), inset 0 0 calc(var(--d) * 3) color-mix(in srgb, var(--c) 36%, transparent), inset 0 0 calc(var(--d) * 5.5) color-mix(in srgb, var(--c) 20%, transparent), inset 0 0 calc(var(--d) * 8) color-mix(in srgb, var(--c) 10%, transparent); }
+  /* Around a panel: slim, so what's in it stays clear (a band made for a screen filled it). */
+  .panel .glow { box-shadow: inset 0 0 5px color-mix(in srgb, var(--c) 75%, transparent), inset 0 0 14px color-mix(in srgb, var(--c) 32%, transparent); }
+  .panel .swell { box-shadow: inset 0 0 8px color-mix(in srgb, var(--c) 70%, transparent), inset 0 0 24px color-mix(in srgb, var(--c) 30%, transparent); }
+  canvas { width: 100%; height: 100%; }
+  /* White words in a white glow, with a thin shadow so they show on a white page too. Solid at first;
+     once small, they go from half see-through to solid and back with the border (her choices). */
+  .label { position: absolute; left: 50%; top: 50%; width: max-content; max-width: 84vw; text-align: center; text-wrap: balance; color: #fff; font: 600 19px/1.45 "Segoe UI", sans-serif;
+    text-shadow: 0 0 1px #0009, 0 1px 3px #0007, 0 0 10px #fffc, 0 0 22px #ffffffb0, 0 0 44px #ffffff80;
+    transform: translate(-50%, -50%); will-change: opacity; }
+  .panel .label { font-size: 15.5px; }
+  /* Large for two seconds, then a little smaller. */
+  .label.large { animation: settle 2.8s ease forwards; }
+  @keyframes settle { 0% { transform: translate(-50%, -50%) scale(.94); } 14%, 75% { transform: translate(-50%, -50%) scale(1.12); } 100% { transform: translate(-50%, -50%); } }
+  @media (max-width: 230px), (max-height: 120px) { .label { display: none; } }
+  @media (prefers-reduced-motion: reduce) { .label.large { animation: none; } }
+  /* Where an agent is about to press: it closes in on the control, then goes as the press comes. */
+  .ring { position: absolute; box-sizing: border-box; border: 2.5px solid #fff; border-radius: 11px; opacity: 0;
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--c) 85%, transparent), 0 0 16px 4px color-mix(in srgb, var(--c) 60%, transparent), inset 0 0 12px color-mix(in srgb, var(--c) 45%, transparent); }
+  .ring.round { border-radius: 50%; }
+</style>
+</head>
+<body>
+<div id="frame"><div class="glow"></div><div class="swell"></div><canvas id="flow"></canvas><div class="label" id="text"></div></div>
+<script>
+  const root = document.documentElement, frame = document.getElementById('frame');
+  const panel = location.hash.startsWith('#panel');
+  // Terminal and Files are there to be read: their label says its line and goes.
+  const reading = /terminal|files/.test(location.hash);
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  root.classList.toggle('panel', panel);
+  // Each state's colour, and the lighter one of its moving light.
+  const COLOURS = { working: [[47, 111, 236], [143, 184, 255]], waiting: [[240, 152, 16], [255, 214, 130]], done: [[43, 166, 98], [160, 232, 190]] };
+  let state = 'working', colours = COLOURS.working, from = colours, to = colours, mixedAt = -1e9;
+  const MIX = 600;
+  const rgb = c => `rgb(${c.map(Math.round).join(' ')})`;
+
+  // The light around the edge: drawn small and stretched, as it's soft anyway. Blurring it at full
+  // size at every step took about half of the GPU; the glows are layers that only fade.
+  const SMALL = panel ? 2 : 6, WIDTH = panel ? 7 : 30;
+  const canvas = document.getElementById('flow'), ctx = canvas.getContext('2d');
+  const label = document.getElementById('text'), swell = document.querySelector('.swell');
+  let band; // the band's shape: a ring at the very edge, blurred once for each size
+  function size() {
+    const w = canvas.width = Math.max(2, Math.round(innerWidth / SMALL)), h = canvas.height = Math.max(2, Math.round(innerHeight / SMALL));
+    band = new OffscreenCanvas(w, h);
+    const c = band.getContext('2d'), wide = WIDTH / SMALL;
+    c.filter = `blur(${wide / 2}px)`;
+    c.globalAlpha = .9;
+    c.lineWidth = wide;
+    c.strokeRect(0, 0, w, h);
+  }
+  function light(turn) {
+    const { width: w, height: h } = canvas, [deep, pale] = colours.map(rgb);
+    const g = ctx.createConicGradient(turn - Math.PI / 2, w / 2, h / 2);
+    for (const [at, colour] of [[0, deep], [.12, pale], [.16, '#fff'], [.2, pale], [.34, deep], [.5, deep], [.62, pale], [.66, '#fff'], [.7, pale], [.84, deep], [1, deep]]) g.addColorStop(at, colour);
+    ctx.globalCompositeOperation = 'copy';
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+    ctx.globalCompositeOperation = 'destination-in';
+    ctx.drawImage(band, 0, 0);
+  }
+  // By the clock, so the border, its label and every screen move together, 20 steps a second.
+  const TURN = 5000, BREATH = 3200, SETTLE = 2800, PULSE = 1500; // SETTLE: .label's settle
+  const CALM = 60000; // an agent that still waits for her after this: the border stands still, and costs nothing
+  let shownAt = performance.now(), stateAt = shownAt, timer = null;
+  function step() {
+    const now = Date.now(), at = performance.now();
+    const mix = still ? 1 : Math.min(1, (at - mixedAt) / MIX);
+    if (colours !== to) {
+      colours = mix === 1 ? to : from.map((c, i) => c.map((v, j) => v + (to[i][j] - v) * mix));
+      root.style.setProperty('--c', rgb(colours[0]));
+    }
+    light((now % TURN) / TURN * 2 * Math.PI);
+    const breath = .5 - .5 * Math.cos((now % BREATH) / BREATH * 2 * Math.PI); // 0 to 1
+    const small = Math.min(1, Math.max(0, (at - shownAt - SETTLE) / 900));
+    if (state === 'done') {
+      swell.style.opacity = Math.sin(Math.min(1, (at - stateAt) / PULSE) * Math.PI).toFixed(3); // one pulse
+      label.style.opacity = reading ? 0 : 1;
+    } else {
+      swell.style.opacity = (.15 + .85 * breath).toFixed(3);
+      // The label is solid while it's large, and starts to breathe once it's small (her ask). When she
+      // is the one to act, or to read, it goes instead.
+      label.style.opacity = (state === 'waiting' || reading ? 1 - small : 1 - small * .5 * (1 - breath)).toFixed(3);
+    }
+    if (state === 'waiting' && at - stateAt > CALM) stop();
+  }
+  function run() { if (!timer && !still) timer = setInterval(step, 50); step(); }
+  function stop() { clearInterval(timer); timer = null; }
+  function say(lines) {
+    label.replaceChildren(...lines.map(text => Object.assign(document.createElement('div'), { textContent: text })));
+  }
+  function large() {
+    shownAt = performance.now();
+    label.classList.remove('large');
+    void label.offsetWidth;
+    label.classList.add('large');
+  }
+  function enter(next) {
+    if (next !== state) { from = colours; to = COLOURS[next]; mixedAt = performance.now(); }
+    state = root.dataset.state = next;
+    stateAt = performance.now();
+  }
+
+  // From agent-frame.cjs: { state, lines }, at first and at each change.
+  window.show = view => {
+    const first = !frame.classList.contains('on');
+    say(view.lines);
+    if (view.state !== state) { enter(view.state); if (!first) large(); }
+    if (first) { colours = to = COLOURS[state]; root.style.setProperty('--c', rgb(colours[0])); root.dataset.state = state; requestAnimationFrame(() => { large(); frame.classList.add('on'); }); }
+    run();
+  };
+  window.leave = () => frame.classList.remove('on');
+  window.done = lines => {
+    say(lines);
+    enter('done');
+    run();
+    if (still) step();
+    setTimeout(leave, PULSE);
+  };
+  // { x, y, width, height, of, round }: in the window's own pixels, `of` its width (Work's zoom reaches this page too).
+  window.ring = ({ x, y, width, height, of, round }) => {
+    const k = innerWidth / of, el = document.createElement('div');
+    el.className = 'ring' + (round ? ' round' : '');
+    Object.assign(el.style, { left: x * k + 'px', top: y * k + 'px', width: width * k + 'px', height: height * k + 'px' });
+    document.body.append(el);
+    const wide = `scale(${(width + 60) / width}, ${(height + 60) / height})`, out = `scale(${(width + 22) / width}, ${(height + 22) / height})`;
+    el.animate(still ? [{ opacity: 1 }, { opacity: 1, offset: .7 }, { opacity: 0 }]
+      : [{ opacity: 0, transform: wide, easing: 'cubic-bezier(.2, .8, .3, 1)' }, { opacity: 1, transform: 'none', offset: .34 }, { opacity: 1, transform: 'none', offset: .46, easing: 'ease-out' }, { opacity: 0, transform: out }],
+    { duration: 900 }).onfinish = () => el.remove();
+  };
+  size();
+  addEventListener('resize', () => { size(); step(); });
+</script>
+</body>
+</html>

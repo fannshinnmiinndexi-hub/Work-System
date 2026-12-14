@@ -46,6 +46,8 @@ contextBridge.exposeInMainWorld('cw', {
   // A Work menu drawn above a MiniBrowser page; resolves to the chosen row, or null.
   menu: { show: (data) => ipcRenderer.invoke('menu:overlay', data) },
   agents: { status: () => ipcRenderer.invoke('agents:status'), set: (name, action, server) => ipcRenderer.invoke('agents:set', name, action, server) },
+  // Where a panel an agent uses is, for the border around it (agent-panels.js, agent-frame.cjs).
+  agentPanel: (name, rect) => ipcRenderer.send('agent:panel', name, rect),
   computer: {
     status: () => ipcRenderer.invoke('computer:status'), set: (on) => ipcRenderer.invoke('computer:set', on === true),
     clearApprovals: () => ipcRenderer.invoke('computer:clear-approvals'),

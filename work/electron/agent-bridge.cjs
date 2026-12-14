@@ -9,6 +9,7 @@ const path = require('node:path');
 const pageAgent = require('./page-agent.cjs');
 const pageLog = require('./page-log.cjs');
 const { startMcpPipe } = require('./mcp.cjs');
+const { shortName } = require('./agent-frame.cjs');
 
 const pageSource = {
   source: 'web page, written by the site, not by the user',
@@ -18,8 +19,9 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // `fixture`: the disposable data folder of a test run, else undefined. `computer`: computer.cjs,
 // which answers the work-computer tools (`work-mcp.exe --computer`) on the same pipe.
-// `profiles`: MiniBrowser's profiles for browser_profiles (main.cjs openProfileTab), { list, open }.
-function startAgentBridge({ workData, fixture, scripts, windows, terminals, servers, computer, profiles, taskWindow, reveal, blocked = () => false }) {
+// `frames`, `turns`: the border around a panel an agent uses, the ring where it clicks, and when it
+// finishes or waits for her (agent-frame.cjs). `profiles`: MiniBrowser's profiles for browser_profiles (main.cjs openProfileTab), { list, open }.
+function startAgentBridge({ workData, fixture, scripts, windows, terminals, servers, computer, profiles, taskWindow, reveal, blocked = () => false, frames, turns }) {
   const file = path.join(workData, 'bridge.json');
 
   // Work's own page, for its browser panel: open it, list and switch tabs (browser.js, agent*).
@@ -180,7 +182,32 @@ function startAgentBridge({ workData, fixture, scripts, windows, terminals, serv
     return result;
   }
 
-  async function browserAction(command, record) {
+  // The border around a panel an agent uses, from its first action there until it finishes its reply:
+  // the browser; Terminal, for a command it runs or a tab it opens or closes; Files, for what it opens.
+  const IN_USE = new Set(['inspect', 'click', 'press', 'fill', 'scroll', 'wait', 'navigate', 'screenshot', 'start-server']);
+  function usedPanel(command) {
+    const browser = command.action === 'tabs' ? ['new', 'select', 'close'].includes(command.tab)
+      : command.action === 'profiles' ? ['open', 'handoff'].includes(command.op) : IN_USE.has(command.action);
+    return browser ? 'browser' : command.action === 'terminal' && ['new', 'run', 'close'].includes(command.op) ? 'terminal' : null;
+  }
+  function showUse(record, name, { token, agent }, doing = `is using the ${name}`) {
+    if (!frames || !turns) return;
+    frames.panel(record, name, token, { name: shortName(agent), folder: record.workspace ? path.basename(record.workspace) : '', doing });
+    turns.hold(token, `${name} ${record.win.id}`, how => frames.panel(record, name, token, null, how));
+  }
+  const fileName = file => { const name = path.win32.basename(file) || file; return name.length > 40 ? name.slice(0, 39) + '…' : name; };
+
+  // A ring lands on a control of the page just before the agent clicks it, so she sees where (her ask,
+  // 2026-12-13). Only while the page shows. Resolves true if it took a moment.
+  async function aim(record, target, hit) {
+    const view = !record.win.isDestroyed() && record.win.contentView.children.find(v => v.webContents === target);
+    if (!frames || !view || !view.getVisible()) return false;
+    const { x, y } = view.getBounds(), zoom = target.getZoomFactor();
+    const [left, top, width, height] = hit.box;
+    return frames.ringOnPanel(record, 'browser', [x + hit.x * zoom, y + hit.y * zoom], [x + left * zoom, y + top * zoom, width * zoom, height * zoom]);
+  }
+
+  async function browserAction(command, record, identity) {
     // Servers from launch.json work without an open browser page.
     if (command.action === 'servers') {
       const r = await servers.listServers(record);
@@ -199,15 +226,17 @@ function startAgentBridge({ workData, fixture, scripts, windows, terminals, serv
     // Files, terminal or browser, shown or hidden for her (main.js agentPanel).
     if (command.action === 'panel') {
       const name = String(command.panel || ''), op = String(command.op || 'open');
-      if (!['files', 'terminal', 'browser'].includes(name)) throw new Error('panel must be files, terminal or browser.');
+      if (!['files', 'terminal', 'browser', 'right'].includes(name)) throw new Error('panel must be files, terminal, browser or right.');
       if (!['open', 'close', 'toggle'].includes(op)) throw new Error('action must be open, close or toggle.');
-      return record.win.webContents.executeJavaScript(`window.__app.agentPanel(${JSON.stringify(name)}, ${JSON.stringify(op)})`);
+      return record.win.webContents.executeJavaScript(`(async () => window.__app.agentPanel(${JSON.stringify(name)}, ${JSON.stringify(op)}))()`);
     }
     // A file or folder shown in Files, and Work's terminal panel used where she sees it (main.js agentOpen, agentTerminal).
     if (command.action === 'open-file') {
       if (typeof command.path !== 'string' || !command.path.trim() || command.path.length > 2000) throw new Error('path must be a file or folder.');
       const line = Number.isSafeInteger(command.line) && command.line > 0 ? command.line : null;
-      return record.win.webContents.executeJavaScript(`window.__app.agentOpen(${JSON.stringify(command.path)}, ${JSON.stringify(line)})`);
+      const opened = await record.win.webContents.executeJavaScript(`window.__app.agentOpen(${JSON.stringify(command.path)}, ${JSON.stringify(line)})`);
+      showUse(record, 'files', identity, 'opened ' + fileName(opened.opened));
+      return opened;
     }
     if (command.action === 'terminal') {
       const op = String(command.op || 'list');
@@ -246,10 +275,11 @@ function startAgentBridge({ workData, fixture, scripts, windows, terminals, serv
         await panel(record, 'return b.agentOpenPanel();');
         reveal?.(record);
         let timer;
-        const answer = await Promise.race([
+        const handed = () => Promise.race([
           record.win.webContents.executeJavaScript(`window.__app.browser.agentHandoff(${JSON.stringify(text)})`),
           new Promise(resolve => { timer = setTimeout(() => resolve('timeout'), seconds * 1000); }),
         ]).finally(() => clearTimeout(timer));
+        const answer = await (turns ? turns.waiting(identity.token, 'sign-in', handed) : handed()); // her turn: the border says so
         if (answer === 'timeout') await record.win.webContents.executeJavaScript('window.__app.browser.agentHandoffEnd()').catch(() => {});
         const now = await activeTarget(record);
         return { handedBack: answer === 'continue', answer, ...(now ? await pageAgent.pageState(now) : {}) };
@@ -279,7 +309,7 @@ function startAgentBridge({ workData, fixture, scripts, windows, terminals, serv
       return { ...pageSource, ...(await pageAgent.inspect(target, command)) };
     }
     if (command.action === 'click') return acting(record, target,
-      () => inOrder(page, () => withViewport(() => pageAgent.click(page, command))), command.expect);
+      () => inOrder(page, () => withViewport(() => pageAgent.click(page, command, hit => aim(record, target, hit)))), command.expect);
     if (command.action === 'press') return acting(record, target, () => inOrder(page, () => pageAgent.press(page, command)));
     if (command.action === 'fill') {
       const r = await pageAgent.fill(target, command);
@@ -325,11 +355,16 @@ function startAgentBridge({ workData, fixture, scripts, windows, terminals, serv
           const record = windows.get(window);
           if (record && blocked(record)) throw new Error('Work Remote is using this window.');
           if (!record) return null;
-          if (command.family === 'computer') {
-            if (!computer) throw new Error('Computer use is not available in this Work.');
-            return { result: await computer.call({ record, token: identity.token, agent: identity.agent }, command) };
-          }
-          return { result: await browserAction(command, record) };
+          const run = async () => {
+            if (command.family === 'computer') {
+              if (!computer) throw new Error('Computer use is not available in this Work.');
+              return { result: await computer.call({ record, token: identity.token, agent: identity.agent }, command) };
+            }
+            const used = usedPanel(command);
+            if (used) showUse(record, used, identity);
+            return { result: await browserAction(command, record, identity) };
+          };
+          return turns ? turns.during(identity.token, run) : run();
         },
       });
       await pipe.ready;

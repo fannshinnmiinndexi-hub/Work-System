@@ -16,6 +16,7 @@
   .warning { display: block; color: var(--danger); font-size: 12.5px; }
   .reason { margin: 0 0 12px; padding: 4px 0 4px 9px; border-left: 2px solid var(--line); overflow-wrap: anywhere; }
   .reason span { color: var(--muted); }
+  .front { margin: 0 0 10px; }
   .scope { color: var(--muted); font-size: 12.5px; margin: 0 0 12px; }
   .buttons { display: flex; gap: 8px; justify-content: flex-end; }
   button { color: var(--fg); background: var(--surface); font: inherit; border: 1px solid var(--line); border-radius: 9px; padding: 4px 12px; cursor: pointer; }
@@ -31,19 +32,27 @@
   <h1 id="title"></h1>
   <p class="where" id="where"></p>
   <ul id="apps"></ul>
-  <p class="reason"><span>Its reason: </span><q id="reason"></q></p>
+  <p class="front" id="front" hidden></p>
+  <p class="reason" id="why"><span>Its reason: </span><q id="reason"></q></p>
   <p class="scope" id="scope"></p>
   <div class="buttons"><button id="deny">Deny</button><button id="allow">Allow</button></div>
 </main>
 <script>
   let current = null;
   const allow = document.getElementById('allow'), deny = document.getElementById('deny');
-  computerApproval.onShow(({ id, agent, folder, apps, reason, level, colors }) => {
+  computerApproval.onShow(({ id, agent, folder, apps, reason, level, front, colors }) => {
     for (const [key, value] of Object.entries(colors)) document.documentElement.style.setProperty(key, value);
     current = id;
-    const use = level === 'use';
-    document.getElementById('title').textContent = `Let ${agent} ${use ? 'use' : 'see'} ${apps.length === 1 ? 'this app' : 'these apps'}?`;
-    document.getElementById('scope').textContent = use
+    const use = level === 'use', now = level === 'now'; // now: an app on her "not now" list is in front
+    document.getElementById('title').textContent = now ? `Let ${agent} use the computer now?` : `Let ${agent} ${use ? 'use' : 'see'} ${apps.length === 1 ? 'this app' : 'these apps'}?`;
+    document.getElementById('front').hidden = !front;
+    document.getElementById('front').replaceChildren(Object.assign(document.createElement('strong'), { textContent: front || '' }), ' is in front, and it’s on your “not now” list.');
+    document.getElementById('why').hidden = now;
+    deny.textContent = now || front ? 'Not now' : 'Deny';
+    allow.textContent = now ? 'Go ahead' : 'Allow';
+    document.getElementById('scope').textContent = now
+      ? `Go ahead: until it finishes this reply. Not now: it waits while ${front} is in front. Moving your mouse or pressing a key stops it.`
+      : use
       ? 'To look, click, type and press its controls, for as long as this terminal stays open. Moving your mouse or pressing a key stops it.'
       : 'Only to look, for as long as this terminal stays open. Other apps stay covered.';
     document.getElementById('where').textContent = folder ? `From a Work terminal in ${folder}` : 'From a Work terminal';

@@ -181,3 +181,9 @@ test('text styles read like CSS', () => {
   '"Fixture heading": Georgia, 28px (21pt), weight 600, #d97757 on #f4efe6\n"Plain": Segoe UI, 16px (12pt), weight 400, italic, #333333');
   assert.match(policy.formatStyles('Box', { supported: false }), /doesn't expose text styles/);
 });
+
+test('the window that shows at a point: topmost first, click-through and minimized ones aside', () => {
+  const at = (hwnd, x, more) => ({ hwnd, x, y: 0, width: 100, height: 100, ...more });
+  const windows = [at(1, 0, { clickThrough: true }), at(2, 0, { minimized: true }), at(3, 50), at(4, 0)];
+  assert.deepEqual([[10, 10], [60, 10], [60, 150]].map(point => policy.windowAt(windows, point)?.hwnd), [4, 3, undefined]);
+});

@@ -491,6 +491,7 @@ export class TerminalPanel {
       const kind = terminalNotification(code, data);
       // An old alert in the output a mirror starts with (Work Remote) is not news.
       if (!kind || t.hydrating) return !!kind;
+      if (kind === 'permission') t.askedAt = Date.now(); // main.js agentAsking
       // Chat's tabs: Chat decides, by its notification setting (chat.js notify).
       if (t.chatId) this.app.chat?.onTerminalAlert(t, kind);
       else if (t.ptyId) this.alert(t, kind, inView());

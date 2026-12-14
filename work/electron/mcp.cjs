@@ -45,9 +45,9 @@ const TOOLS = [
   },
   {
     name: 'work_panel',
-    description: "Show, hide or toggle one of Work's panels for the user: files, terminal or browser (in Work Chat they open on its right). Doesn't move the user's typing focus, and doesn't show, restore or focus the Work window. Returns whether the panel is showing.",
+    description: "Show, hide or toggle one of Work's panels for the user: files, terminal or browser (in Work Chat they open on its right), or \"right\" for Work Chat's whole right side: close hides every panel there, open brings back those it closed. Doesn't move the user's typing focus, and doesn't show, restore or focus the Work window. Returns whether the panel is showing.",
     inputSchema: { type: 'object', properties: {
-      panel: { type: 'string', enum: ['files', 'terminal', 'browser'] },
+      panel: { type: 'string', enum: ['files', 'terminal', 'browser', 'right'] },
       action: { type: 'string', enum: ['open', 'close', 'toggle'], description: 'Default open' },
     }, required: ['panel'] },
   },
@@ -167,7 +167,7 @@ const TOOLS = [
   },
 ];
 
-const INSTRUCTIONS = "Use Work's live browser tabs with the panel open or closed, including when Work is minimized or hidden. Ordinary actions never open the panel, reveal the window or take focus. Use browser_open_panel only to explicitly show the browser panel, work_panel to show or hide the files, terminal or browser panel when the user asks, work_open_file to show the user a file or folder, work_tasks to show the user their task list, and work_terminal to run commands where the user sees them. For a site that needs the user's sign-in, open it with browser_profiles. Dev servers come from .work/launch.json and .claude/launch.json.";
+const INSTRUCTIONS = "Use Work's live browser tabs with the panel open or closed, including when Work is minimized or hidden. Ordinary actions never open the panel, reveal the window or take focus. Use browser_open_panel only to explicitly show the browser panel, work_panel to show or hide the files, terminal or browser panel, or Work Chat's whole right side, when the user asks, work_open_file to show the user a file or folder, work_tasks to show the user their task list, and work_terminal to run commands where the user sees them. For a site that needs the user's sign-in, open it with browser_profiles. Dev servers come from .work/launch.json and .claude/launch.json.";
 
 // work-computer: the same pipe, for `work-mcp.exe --computer` (computer.cjs does the work).
 const COMPUTER_NOT_IN_WORK = 'This agent is not running in a Work terminal, so computer use through Work is not available. Start the agent from a terminal inside Work.';
@@ -271,7 +271,7 @@ COMPUTER_TOOLS.push(
   },
   {
     name: 'type',
-    description: "Type text into the focused control of the window in front, which must be an app approved to use; after a window screenshot, that window is brought forward first. Any language (it bypasses the input method); line breaks press Enter. At most 5,000 characters. Password fields are refused: ask the user to type passwords themselves. Work checks the window in front before each run of characters and stops if it changed to another app.",
+    description: "Type text into the focused control of the window in front, which must be an app approved to use; after a window screenshot, that window is brought forward first. Any language (it bypasses the input method); line breaks press Enter. At most 5,000 characters. Password fields are refused: ask the user to type passwords themselves. Work checks the window in front before each character and stops if it changed to another app. Each character waits for the one before to show, so a long text takes a while (about 50 characters a second at best); to replace a field's whole text, act's set_value is quicker.",
     inputSchema: { type: 'object', properties: { text: { type: 'string' }, screenshot: THEN_LOOK }, required: ['text'] },
   },
   {

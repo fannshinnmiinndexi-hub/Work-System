@@ -2195,6 +2195,10 @@ export class ChatView {
     this.redraw(S); this.renderSide();
   }
 
+  // A terminal whose Claude Code asks her something now, Chat's or not: a question, or a screen of its
+  // own over its message box (main.js agentAsking).
+  askingOn(t) { return !!questionOn(t) || !!this.sessions.get(t.chatId)?.covered; }
+
   // Claude Code asking something in its terminal (prompt.js): a card in the conversation instead.
   readPrompt(S) {
     if (S.probe) return; // a usage reading's own Claude Code: nothing to ask her
@@ -6470,6 +6474,7 @@ export class ChatView {
     if (this.replyOpen) return; // writing her reply: the quote stays as it was, whatever she selects meanwhile
     clearTimeout(this.selTimer);
     this.selTimer = setTimeout(() => {
+      if (this.selecting) return; // a new drag began meanwhile: half of it is no selection, its end comes here again
       const sel = document.getSelection();
       const text = sel && !sel.isCollapsed ? sel.toString().replace(/\n{3,}/g, '\n\n').trim() : '';
       const range = text && sel.rangeCount ? sel.getRangeAt(0) : null;

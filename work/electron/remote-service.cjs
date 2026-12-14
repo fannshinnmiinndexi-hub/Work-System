@@ -11,7 +11,7 @@ const { parseNetworkCode, newHome, newMember } = require('./remote-network.cjs')
 const FAIL = error => ({ ok: false, error });
 const ERRORS = new Set(['password', 'not-shared', 'in-use', 'unreachable', 'deleted', 'wait']);
 const timeout = (ms, fn) => { const timer = setTimeout(fn, ms); timer.unref(); return timer; };
-const DIRECT_WAIT = 10000; // how long a direct link may take to open before the session stays on the relay
+const DIRECT_WAIT = 20000; // how long a direct link may take to open before the session stays on the relay
 // An answer this late (her ask, 2026-12-11): the PC in control asks whether to stop or wait, rather than end the
 // session, since a large file over a slow link can take that long. Waiting, it checks again every RECHECK_WAIT:
 // anything heard from the host since, it waits on; nothing, it asks again.

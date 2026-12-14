@@ -78,6 +78,11 @@ function isAppWindow(w) {
   return !!w.title || (w.width >= 200 && w.height >= 100);
 }
 
+// The window that shows at a point of the screen: windows come topmost first.
+function windowAt(windows, [x, y]) {
+  return windows.find(w => !w.clickThrough && !w.invisible && !w.minimized && x >= w.x && x < w.x + w.width && y >= w.y && y < w.y + w.height) || null;
+}
+
 function displayOf(rect, displays) {
   const cx = rect.x + rect.width / 2, cy = rect.y + rect.height / 2;
   let best = 0, bestDistance = Infinity;
@@ -329,5 +334,5 @@ function formatControl(el) {
 }
 
 module.exports = { MAX_EDGE, LEVELS, DENIED, programOf, keyOf, deniedReason, warningFor, lookOnly, ownList, programName, isAppWindow, displayOf, listApps,
-  resolveApps, pickDisplay, frameOf, regionToFrame, toPicture, pointToScreen, screenToPicture, parseKeys, systemKey, writesText,
+  resolveApps, pickDisplay, windowAt, frameOf, regionToFrame, toPicture, pointToScreen, screenToPicture, parseKeys, systemKey, writesText,
   parseModifiers, formatInspect, formatControl, formatStyles };

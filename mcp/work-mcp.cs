@@ -115,6 +115,29 @@ internal static class WorkMcp
         }
     }
 
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetStdHandle(int which);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern unsafe bool WriteFile(IntPtr file, byte* bytes, int count, out int written, IntPtr overlapped);
+
+    // An agent that reads slowly can have a full pipe: WriteFile then succeeds with nothing written,
+    // which Console's own stream ignores, so 80 KB of a screenshot went missing (3.3.7).
+    private static unsafe bool WriteAll(IntPtr file, byte[] bytes, int count)
+    {
+        fixed (byte* start = bytes)
+        {
+            int sent = 0;
+            while (sent < count)
+            {
+                int written;
+                if (!WriteFile(file, start + sent, count - sent, out written, IntPtr.Zero)) return false; // the agent is gone
+                if (written == 0) Thread.Sleep(1);
+                sent += written;
+            }
+        }
+        return true;
+    }
+
     private static void Relay(NamedPipeClientStream pipe)
     {
         var input = new Thread(() =>
@@ -141,9 +164,10 @@ internal static class WorkMcp
         input.Start();
         try
         {
-            var stdout = Console.OpenStandardOutput();
-            pipe.CopyTo(stdout);
-            stdout.Flush();
+            IntPtr stdout = GetStdHandle(-11); // STD_OUTPUT_HANDLE
+            var bytes = new byte[81920];
+            int count;
+            while ((count = pipe.Read(bytes, 0, bytes.Length)) > 0) if (!WriteAll(stdout, bytes, count)) break;
         }
         catch (IOException) { }
     }

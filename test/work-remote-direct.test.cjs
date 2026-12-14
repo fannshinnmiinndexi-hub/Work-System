@@ -71,10 +71,11 @@ function fakeDirect({ neverOpen = false } = {}) {
 
 // A slow relay, as through a tunnel: each message is handed over `poll` ms late (by default 50,
 // so direct frames sent after the switch marker arrive before it), and each request to send
-// takes `send` ms longer. `sends` counts the requests.
+// takes `send` ms longer. `sends` counts the requests. 0 is no wait at all: a timer of 0 ms takes up
+// to 16, and a large batch then outlasted this relay's 2 s lease.
 const slowRelay = ({ poll = 50, send = 0, sends = { count: 0 } } = {}) => (base, ...rest) => connectRelay(base, ...rest).then(link => ({
   ...link,
-  poll: onMessage => link.poll(async message => { await delay(poll); return onMessage(message); }),
+  poll: onMessage => link.poll(async message => { if (poll) await delay(poll); return onMessage(message); }),
   send: async (...args) => { sends.count++; await delay(send); return link.send(...args); },
 }));
 

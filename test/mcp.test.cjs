@@ -24,12 +24,12 @@ function fixture(credential = token) {
   return directory;
 }
 
-function relay(dir, calls, extra = {}, args = []) {
+function relay(dir, calls, extra = {}, args = [], limit = 10000) {
   return new Promise((resolve, reject) => {
     const child = spawn(executable, args, {
       cwd: dir, env: { ...process.env, WORK_USER_DATA: dir, WORKSPACE_WINDOW_ID: '', WORKSPACE_BROWSER_TOKEN: credentials.get(dir), ...extra }, windowsHide: true,
     });
-    const timer = setTimeout(() => { child.kill(); reject(new Error('MCP relay timed out')); }, 10000);
+    const timer = setTimeout(() => { child.kill(); reject(new Error('MCP relay timed out')); }, limit);
     const chunks = [], errors = [];
     child.stdout.on('data', data => chunks.push(data));
     child.stderr.on('data', data => errors.push(data));
@@ -74,6 +74,24 @@ test('helper authenticates, sends ancestor PIDs, and drains replies larger than 
     assert.equal(replies.get(4).result.content[0].data, large);
     assert.match(replies.get(4).result.content[1].text, /written by the website/);
   } finally { pipe.close(); }
+});
+
+// A slow reader's pipe fills: 80 KB went missing about once in a hundred replies (3.3.7).
+test('no part of a large reply is lost when the agent reads slowly', async () => {
+  const dir = fixture();
+  const large = Array.from({ length: 150000 }, (_, i) => String(i).padStart(9, '0') + ',').join('');
+  const pipe = startMcpPipe({ token, fixture: dir, resolveWindow: () => 42, call: async () => ({ result: { url: 'http://127.0.0.1/', png: large } }) });
+  const stall = setInterval(() => { const end = Date.now() + Math.random() * 40; while (Date.now() < end); }, 5);
+  try {
+    await pipe.ready;
+    await Promise.all(Array.from({ length: 6 }, async () => {
+      for (let i = 0; i < 10; i++) {
+        const data = (await relay(dir, [['tools/call', { name: 'browser_screenshot' }]], { WORKSPACE_WINDOW_ID: '42' }, [], 60000)).get(0).result.content[0].data;
+        assert.equal(data.length, large.length);
+        assert.ok(data === large, 'In order');
+      }
+    }));
+  } finally { clearInterval(stall); pipe.close(); }
 });
 
 test('a valid token without a matching Work terminal cannot use browser tools', async () => {
