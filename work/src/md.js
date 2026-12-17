@@ -148,9 +148,10 @@ export function showSourceLines(scroller) {
     const label = s === end ? `line ${s}` : `lines ${s}–${end}`;
     if (shown !== label) { tip.textContent = label; shown = label; }
     if (!tip.isConnected) document.body.append(tip);
-    const w = tip.offsetWidth;
+    const w = tip.offsetWidth, ht = tip.offsetHeight;
     tip.style.left = `${Math.min(e.clientX + 14, window.innerWidth - w - 6)}px`;
-    tip.style.top = `${e.clientY + 18}px`;
+    // Under the pointer, or over it near the window's bottom.
+    tip.style.top = `${e.clientY + 18 + ht + 6 > window.innerHeight ? e.clientY - ht - 8 : e.clientY + 18}px`;
   });
   scroller.addEventListener('mouseleave', hide);
   scroller.addEventListener('scroll', hide, { passive: true });

@@ -1,5 +1,5 @@
 // Memory: Levels, Search, Log, and a block in the Detail panel.
-import { iconButton } from '../../../work/src/icons.js';
+import { iconButton, placeMenu } from '../../../work/src/icons.js';
 import { h, $, $$, esc, ico, call, prefs, savePrefs, toast, dialog, act, emptyCard, blockRows, wireRows, copy, datePicker } from '../ui.js';
 
 const KINDS = ['event', 'fact', 'person', 'plan', 'question', 'idea'];
@@ -63,11 +63,8 @@ function storage(anchor, statusLine, current, pick, onClose) {
   const box = h('div.popup-menu.dg-storage', { html: '<div class="dg-st-title">Levels, in tokens</div><div class="dg-st-foot" role="status">Counting tokens…</div>' });
   const listeners = new AbortController();
   const close = () => { listeners.abort(); box.remove(); onClose(); };
-  const position = () => {
-    const r = anchor.getBoundingClientRect();
-    box.style.top = `${r.bottom + 4}px`;
-    box.style.left = `${Math.max(8, Math.min(window.innerWidth - box.offsetWidth - 8, r.right - box.offsetWidth))}px`;
-  };
+  // Under the button, kept in the window as Work's menus are; placed again once the rows come.
+  const position = () => placeMenu(box, anchor);
   document.body.append(box);
   position();
   document.addEventListener('mousedown', e => { if (!box.contains(e.target) && !anchor.contains(e.target)) close(); }, { signal: listeners.signal });

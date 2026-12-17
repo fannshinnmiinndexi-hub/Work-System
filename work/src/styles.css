@@ -264,7 +264,7 @@ body.resizing webview, body.resizing iframe { pointer-events: none; }
 .srv-edit:hover { color: var(--fg); }
 
 /* ---------- popups / toast / prompt ---------- */
-.popup-menu { position: fixed; z-index: 1000; min-width: 220px; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: var(--radius-surface); box-shadow: var(--shadow-menu); padding: 6px; }
+.popup-menu { position: fixed; z-index: 1000; min-width: 220px; overflow-y: auto; overscroll-behavior: contain; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: var(--radius-surface); box-shadow: var(--shadow-menu); padding: 6px; }
 .popup-item { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: var(--radius-control); cursor: pointer; font-size: 13.5px; color: var(--fg); }
 .popup-item:hover { background: var(--hover); }
 .popup-item.disabled { opacity: .4; cursor: default; background: none; }
