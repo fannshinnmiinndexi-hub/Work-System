@@ -232,6 +232,52 @@ test('Chat lists conversations by folder: fold, reorder, open across folders, re
     const meta = await page.locator('.chat-home-left button').allTextContents();
     assert.equal(meta.length, 3, 'Folder, mode and profile: ' + meta.join(' | '));
     assert.equal(meta[2].trim(), 'claude');
+    // The folder menu stays in the window with eight folders listed (her report, 2026-12-17: under the
+    // start page's box it ran past the window's bottom, Open folder… out of reach): from the start
+    // page's button, and from a button at the window's very bottom (it opens over it).
+    const inWindow = await page.evaluate(async () => {
+      const c = window.__app.chat, was = localStorage.getItem('cw.chat.folders');
+      localStorage.setItem('cw.chat.folders', JSON.stringify(Array.from({ length: 8 }, (_, i) => `C:\\menu-room\\folder-${i}`)));
+      const fits = (btn) => {
+        c.folderMenu(btn);
+        const m = document.querySelector('.popup-menu:not(.leaving)'), r = m.getBoundingClientRect(), b = btn.getBoundingClientRect();
+        const out = { top: r.top >= 0, bottom: r.bottom <= innerHeight, clear: r.bottom <= b.top || r.top >= b.bottom,
+          openFolder: m.lastElementChild.textContent.includes('Open folder') };
+        m.remove();
+        return out;
+      };
+      const low = document.body.appendChild(Object.assign(document.createElement('button'), { textContent: 'low' }));
+      low.style.cssText = 'position:fixed;bottom:2px;left:40px';
+      try { return [fits(document.querySelector('.chat-home-left button')), fits(low)]; } finally {
+        low.remove();
+        if (was == null) localStorage.removeItem('cw.chat.folders'); else localStorage.setItem('cw.chat.folders', was);
+      }
+    });
+    const ok = { top: true, bottom: true, clear: true, openFolder: true };
+    assert.deepEqual(inWindow, [ok, ok], 'The folder menu left the window.');
+    // Only a Chat window's folder joins the sidebar (her ask, 2026-12-17): one a temporary Work window
+    // opens (Files' Open folder, Open with) stays off it. rememberFolder as main.js calls it, the
+    // window's kind stubbed (noChat).
+    assert.deepEqual(await page.evaluate(() => {
+      const c = window.__app.chat, app = window.__app, was = { side: localStorage.getItem('cw.chat.sideFolders'), recent: localStorage.getItem('cw.chat.folders'), noChat: app.noChat, here: app.workspace };
+      const has = (p) => c.sideFolders().some((x) => c.folderKey(x) === c.folderKey(p));
+      try {
+        app.noChat = () => 'Work Chat isn’t available in a temporary Work window.';
+        app.workspace = 'C:\\temp-window\\opened'; // main.js sets it, then remembers it
+        c.rememberFolder(app.workspace);
+        app.workspace = was.here; // read as her other windows see it: a window's own folder is always listed
+        const temp = has('C:\\temp-window\\opened');
+        app.noChat = was.noChat;
+        app.workspace = 'C:\\chat-window\\opened';
+        c.rememberFolder(app.workspace);
+        app.workspace = was.here;
+        return [temp, has('C:\\chat-window\\opened')];
+      } finally {
+        app.noChat = was.noChat; app.workspace = was.here;
+        for (const [k, v] of [['cw.chat.sideFolders', was.side], ['cw.chat.folders', was.recent]]) if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v);
+        c.renderSide();
+      }
+    }), [false, true], 'A temporary Work window’s folder joined the sidebar, or a Chat window’s didn’t.');
     await page.locator('.chat-row', { hasText: 'mountains' }).click();
 
     // Alpha off the sidebar (no longer the window's folder); its conversation goes with it.

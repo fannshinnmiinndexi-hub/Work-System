@@ -4632,6 +4632,12 @@ export class ChatView {
     const x = left ? a.left - box.left - 4 : a.right - box.left - w + 4; // left: from the button's left edge (the + menu)
     el.style.left = `${Math.max(8, Math.min(box.width - w - 8, x))}px`;
     el.style.bottom = `${box.bottom - a.top + 8}px`;
+    // Kept in the window (her 2026-12-17 ask, after the folder menu ran out of it): one that scrolls
+    // gets no taller than the room over its button; one with side menus (it can't scroll) opens under
+    // the button when it doesn't fit over it and there's more room there.
+    const above = a.top - Math.max(box.top, 0) - 16, below = Math.min(box.bottom, innerHeight) - a.bottom - 16;
+    if (getComputedStyle(el).overflowY !== 'visible') el.style.maxHeight = `${Math.max(80, Math.min(above, innerHeight * 0.7))}px`;
+    else if (el.offsetHeight > above && below > above) { el.style.bottom = ''; el.style.top = `${a.bottom - box.top + 8}px`; }
     if (hover) {
       el.addEventListener('pointerenter', () => clearTimeout(this.popTimer));
       el.addEventListener('pointerleave', () => this.closePopSoon());
@@ -5961,8 +5967,10 @@ export class ChatView {
     const key = (x) => x.replace(/[\\/]+$/, '').toLowerCase();
     const list = [p, ...this.recentFolders().filter((x) => key(x) !== key(p))].slice(0, 8);
     localStorage.setItem('cw.chat.folders', JSON.stringify(list));
-    // The sidebar keeps it too, at the top, once opened (until she removes it there).
-    this.saveSideFolders(this.sideFolders()); // sideFolders puts the window's folder first when it's new
+    // The sidebar keeps it too, at the top, once opened (until she removes it there): only a Chat
+    // window's folder (her ask, 2026-12-17: the sidebar took every folder a temporary Work window
+    // opened, Files' Open folder or Open with; "only open by the Chat selector would open it").
+    if (!this.app.noChat?.()) this.saveSideFolders(this.sideFolders()); // sideFolders puts the window's folder first when it's new
     if (this.homeFolder) this.refreshHome();
     if (this.on) this.refreshList();
   }
@@ -6800,7 +6808,7 @@ export class ChatView {
       h('div.chat-chapters-head', null, h('span', { text: 'Your messages' }), h('span.chat-chapters-count', { text: String(list.length) })),
       h('div.chat-chapters-list', null, rows));
     this.showPop(this.chaptersBtn, el);
-    el.style.left = el.style.bottom = ''; // placed by phone.css, not beside the button
+    el.style.left = el.style.bottom = el.style.top = el.style.maxHeight = ''; // placed and sized by phone.css (a sheet), not beside the button
     document.body.append(el);
     el.querySelector('.chat-chapter.on')?.scrollIntoView({ block: 'center' });
   }

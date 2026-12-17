@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.3.9 — 2026-12-17
+
+- Menus stay in the window. A menu with no room under its button opens over it, and one taller than the window scrolls: Work Chat's folder menu under the start page's box ran past the window's bottom, with Open folder… out of reach. The same for every menu in Work, Work Chat and Dreaming, Chat's pop-ups over its buttons, the line tip in Markdown files and the terminal's selection bar.
+- Work Chat's sidebar takes a folder only when it's opened in Chat. A folder opened in a temporary Work window (Files' Open folder, Open with) no longer joins it.
+
 ## 3.3.8 — 2026-12-14
 
 - Computer use: text an agent types into Windows 11's Notepad arrives as written. Work sent 20 characters at a time, and Notepad, which looks each one up late, turned the waiting ones into copies of the last ("Typed by the agent" became "Typed" and a row of spaces). Each character now waits until the one before shows in the field, also when the PC is busy, and one the app drops is sent again. Where a field can't be read, there is a short pause after each.

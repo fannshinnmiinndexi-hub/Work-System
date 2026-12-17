@@ -1,5 +1,5 @@
 // Small helpers every view uses: calls to the memory, Work's toasts and dialogs, saved choices.
-import { h, icon, iconButton } from '../../work/src/icons.js';
+import { h, icon, iconButton, placeMenu } from '../../work/src/icons.js';
 
 export { h, icon };
 export const $ = (s, el = document) => el.querySelector(s);
@@ -138,9 +138,7 @@ export function datePicker(input) {
     document.body.append(box);
     const v = input.value.match(/^(\d{4})-(\d{2})/);
     draw(v ? new Date(+v[1], +v[2] - 1, 1) : new Date(new Date().getFullYear(), new Date().getMonth(), 1));
-    const r = input.getBoundingClientRect();
-    box.style.top = `${Math.min(r.bottom + 4, window.innerHeight - box.offsetHeight - 8)}px`;
-    box.style.left = `${Math.max(8, Math.min(window.innerWidth - box.offsetWidth - 8, r.left))}px`;
+    placeMenu(box, input, { align: 'left' }); // under the field, or over it when there's more room there
     setTimeout(() => document.addEventListener('mousedown', outside, true));
   };
   input.addEventListener('click', open);

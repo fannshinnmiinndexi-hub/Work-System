@@ -80,6 +80,34 @@ export function leave(el, ms = 140) {
   setTimeout(() => el.remove(), ms);
 }
 
+// A fixed pop-up placed in the window, never past its edges (her report, 2026-12-17: the folder menu
+// under the start page's box ran under the window's bottom, Open folder… out of reach). Under its
+// button (right edges level, or left with align 'left'); over it when there's more room there; at a
+// point { x, y } it stays inside. Taller than the room it has, it scrolls (.popup-menu overflow).
+// Its inline top and max-height also go to the clear layer over a browser page (outerHTML).
+export function placeMenu(menu, anchor, { align = 'right', gap = 4, edge = 8 } = {}) {
+  const vw = window.innerWidth, vh = window.innerHeight;
+  menu.style.maxHeight = '';
+  const own = parseFloat(getComputedStyle(menu).maxHeight); // a smaller cap of its own (Dreaming's tall menus) stays
+  const cap = Math.min(vh - 2 * edge, own > 0 ? own : Infinity);
+  menu.style.maxHeight = `${cap}px`;
+  const mw = menu.offsetWidth, mh = menu.offsetHeight;
+  const fitX = (x) => Math.max(edge, Math.min(vw - mw - edge, x));
+  if (!(anchor instanceof Element)) {
+    menu.style.top = `${Math.max(edge, Math.min(vh - mh - edge, anchor.y))}px`;
+    menu.style.left = `${fitX(anchor.x)}px`;
+    return;
+  }
+  const r = anchor.getBoundingClientRect();
+  const below = vh - edge - (r.bottom + gap), above = r.top - gap - edge;
+  const up = mh > below && above > below;
+  const room = Math.max(0, up ? above : below);
+  const ht = Math.min(mh, room);
+  if (mh > room) menu.style.maxHeight = `${room}px`;
+  menu.style.top = `${up ? r.top - gap - ht : r.bottom + gap}px`;
+  menu.style.left = `${fitX(align === 'left' ? r.left : r.right - mw)}px`;
+}
+
 // The button whose menu was just closed by pressing on that button: its click that follows would
 // open the menu again. Clicking a menu's button again closes it, as everywhere else.
 let shutBy = null; // { anchor, at }
@@ -98,16 +126,7 @@ export function popupMenu(anchor, items) {
     menu.append(row);
   }
   document.body.append(menu);
-  const mw = menu.offsetWidth;
-  if (anchor instanceof Element) {
-    const r = anchor.getBoundingClientRect();
-    menu.style.top = `${r.bottom + 4}px`;
-    menu.style.left = `${Math.max(8, Math.min(window.innerWidth - mw - 8, r.right - mw))}px`;
-  } else {
-    const mh = menu.offsetHeight;
-    menu.style.top = `${Math.max(8, Math.min(window.innerHeight - mh - 8, anchor.y))}px`;
-    menu.style.left = `${Math.max(8, Math.min(window.innerWidth - mw - 8, anchor.x))}px`;
-  }
+  placeMenu(menu, anchor);
   // A browser page is a native view above Work's HTML. While one shows, the same menu
   // is drawn in a clear layer above the page, so the page stays as it is.
   if (popupMenu.overPage?.()) {

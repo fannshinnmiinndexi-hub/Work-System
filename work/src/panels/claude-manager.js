@@ -311,11 +311,9 @@ export async function openClaudeManager(app, launchTab, launchUI = null) {
   function replacePreset(e) {
     const p = presets.find((x) => x.id === c.preset);
     if (p && isCustom(p)) return replaceMode(p);
-    const at = e.currentTarget.getBoundingClientRect();
+    // popupMenu puts it over the button when there's no room under it.
     const menu = popupMenu(e.currentTarget, inOrder(presets).filter(isCustom).map((x) => ({ label: x.label, icon: 'sliders', action: () => replaceMode(x) })));
-    if (!menu) return;
-    menu.style.zIndex = '1600'; // above the manager
-    if (at.bottom + 4 + menu.offsetHeight > window.innerHeight - 8) menu.style.top = `${Math.max(8, at.top - menu.offsetHeight - 4)}px`; // no room under the button: over it
+    if (menu) menu.style.zIndex = '1600'; // above the manager
   }
 
   async function savePreset() {

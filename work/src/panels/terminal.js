@@ -156,6 +156,7 @@ export class TerminalPanel {
     const w = bar.offsetWidth, hgt = bar.offsetHeight;
     let x = e.clientX - r.left - w / 2, y = e.clientY - r.top - hgt - 14;
     if (y < 4) y = e.clientY - r.top + 18;
+    y = Math.max(4, Math.min(y, r.height - hgt - 4)); // a short terminal: still inside it
     x = Math.max(4, Math.min(x, r.width - w - 4));
     bar.style.left = `${x}px`; bar.style.top = `${y}px`;
   }
