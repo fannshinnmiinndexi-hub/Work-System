@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.3.10 — 2026-12-19
+
+- Work Chat has a new look. Claude’s replies are in a serif (Source Serif 4, bundled), as in the Claude app; your messages, menus and tool steps stay as they were. The conversation fades out just above the box, and small grey text is easier to read in the light theme.
+- Work Chat’s sidebar is a little wider, and a conversation’s title has the whole row until its ⋯ button shows.
+- The line under Work Chat’s box is no longer cut off at its left end beside an open panel. When there’s little room it leaves out the token counts, the squares and the profile, then goes onto a second line. The context percentage always shows.
+- In Work Chat, the right-click, folder, mode and profile menus look like its other menus. The context pop-up is simpler. When Claude asks something, the option Claude Code is on is outlined.
+- Work Chat’s folder line above a conversation stays on one line; when the path is long, its beginning is shortened and the folder’s own name stays. Settings shows all the initial’s colours in one row.
+
 ## 3.3.9 — 2026-12-17
 
 - Menus stay in the window. A menu with no room under its button opens over it, and one taller than the window scrolls: Work Chat's folder menu under the start page's box ran past the window's bottom, with Open folder… out of reach. The same for every menu in Work, Work Chat and Dreaming, Chat's pop-ups over its buttons, the line tip in Markdown files and the terminal's selection bar.

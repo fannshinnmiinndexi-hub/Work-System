@@ -77,7 +77,6 @@ function sizedImg(src, props, box) {
   } else el.addEventListener('load', () => { if (!el.naturalWidth) return; if (IMG_SIZE.size > 500) IMG_SIZE.delete(IMG_SIZE.keys().next().value); IMG_SIZE.set(src, [el.naturalWidth, el.naturalHeight]); }, { once: true });
   return el;
 }
-const SIDE_W = 256;
 const RIGHT_SHARE = 0.32; // Work's panels beside Chat, as a share of the window (measured from her screenshot)
 
 // The models the picker offers (aliases Claude Code takes: /model <alias>, --model <alias>).
@@ -1182,7 +1181,7 @@ export class ChatView {
           : r.busy && !(this.quietDots?.get(r.id) >= r.mtime) ? this.elseDot(r) : null;
       const unread = this.isUnread(r);
       const more = iconButton('ellipsis', 'More', (_e, b) => this.rowMenu(b, r), { cls: 'chat-row-more', size: 15 });
-      const el = h('div.chat-row' + (this.current?.id === r.id || (r.sample && this.current?.sample) ? '.on' : '') + (unread ? '.unread' : '') + (this.picked.has(r.id) ? '.picked' : ''),
+      const el = h('div.chat-row' + (this.current?.id === r.id || (r.sample && this.current?.sample) ? '.on' : '') + (unread ? '.unread' : '') + (this.picked.has(r.id) ? '.picked' : '') + (dot ? '.dotted' : ''),
         { role: 'listitem', tabindex: '0', title: r.title + (unread ? ' (unread)' : ''), draggable: pinnable(r) ? 'true' : 'false', 'aria-selected': String(this.picked.has(r.id)) },
         h('span.chat-row-title', { text: r.title }), dot, more);
       const open = () => (r.sample ? this.loadSample() : r.aside ? this.reopenAside(r.aside) : this.openRow(r));
@@ -1768,7 +1767,7 @@ export class ChatView {
       this.sash.setPointerCapture(e.pointerId);
       document.body.classList.add('resizing'); // browser pages step aside while dragging (browser.js)
       const move = (ev) => {
-        const w = Math.max(320, Math.min(innerWidth - (this.sideOpen ? SIDE_W : 0) - 380, innerWidth - ev.clientX));
+        const w = Math.max(320, Math.min(innerWidth - (this.sideOpen ? this.side.offsetWidth : 0) - 380, innerWidth - ev.clientX));
         this.rightShare = w / innerWidth;
         this.applyRight();
       };
@@ -3196,7 +3195,9 @@ export class ChatView {
     const t = S.t;
     this.updateTitle();
     const parts = [S.sample ? 'Sample conversation, for the preview' : null, t.meta.cwd, t.meta.version && `Claude Code ${t.meta.version}`].filter(Boolean);
-    this.origin.replaceChildren(...parts.flatMap((p, i) => (i ? [h('span.sep', { text: '·' }), p] : [p])));
+    // One line: the way to the folder gives way (an ellipsis, the whole path on hover); its own name and the version stay.
+    this.origin.replaceChildren(...parts.flatMap((p, i) => [i ? h('span.sep', { text: '·' }) : null,
+      p === t.meta.cwd ? h('span.chat-origin-dir', { title: p }, ...p.split(/(?=[\\/][^\\/]+[\\/]?$)/).map((x) => h('span', { text: x }))) : h('span', { text: p })]).filter(Boolean));
     const list = blocks(t.entries, { done: !S.working && !S.delivering });
     // The last reply shows its row (copy, fork, read aloud, time) without hovering only while it's the
     // answer to her last message: a message of hers after it closes that, whatever Chat thinks of the turn.
@@ -4451,7 +4452,8 @@ export class ChatView {
       } }, icon('sliders', 16, 1.6));
     }
     return h('span.chat-mode-tag', { title: `Claude Code mode: ${name}; profile: ${profile} (~/.${profile}). Both set when the conversation started; New starts one in another.` },
-      icon('sliders', 14, 1.6), h('span', { text: name }), h('span.chat-tag-sep', { text: '·' }), icon('circle-user', 14, 1.6), h('span', { text: profile }));
+      icon('sliders', 14, 1.6), h('span', { text: name }),
+      h('span.chat-tag-profile', null, h('span.chat-tag-sep', { text: '·' }), icon('circle-user', 14, 1.6), h('span', { text: profile }))); // goes when the line is narrow (chat.css)
   }
 
   // /color typed bare: Chat's own menu instead of Claude Code's picker (its terminal would open): the
@@ -5050,7 +5052,7 @@ export class ChatView {
     // Right of the title: why it can't refresh, or how old the breakdown is; then Refresh.
     const said = note || (report?.ts ? `From /context, ${ago(report.ts)}` : '');
     const canAsk = refresh && note !== 'Refreshing…' && S && !S.sample && this.isLive(S);
-    const head = h('div.chat-pop-head', null, h('span', { text: 'Context' }),
+    const head = h('div.chat-pop-head', null, h('span.chat-ctx-title', null, 'Context', r?.model ? h('span.chat-ctx-model', { text: modelName(r.model) }) : null),
       h('span.chat-ctx-side', null, said ? h('span.chat-ctx-note', { text: said }) : null,
         canAsk ? h('button.chat-ctx-refresh', { type: 'button', text: 'Refresh', title: 'Run /context in Claude Code for the breakdown', onclick: refresh }) : null));
     if (!r?.cats.length) {
@@ -5075,8 +5077,8 @@ export class ChatView {
         cells.length > 2 ? h('span.chat-ctx-sub', { text: cells.slice(1, -1).filter(Boolean).join(' · ') }) : null,
         h('span.chat-ctx-num', { text: cells[cells.length - 1] }))));
     return [head,
-      h('div.chat-ctx-total', null, h('b', { text: r.usedText || kTokens(used) }), ` of ${r.totalText || kTokens(total)} tokens`,
-        r.pctText ? h('span.chat-ctx-pct', { text: ` · ${r.pctText}` }) : null, r.model ? h('span.chat-ctx-model', { text: r.model }) : null),
+      h('div.chat-ctx-total', null, h('span', { text: `${r.pctText || `${Math.round((r.used / total) * 100)}%`} used` }),
+        h('span.chat-ctx-of', { text: `${r.usedText || kTokens(used)} / ${kTokens(total)}` })),
       bar,
       h('div.chat-ctx-rows', null, loaded.map((c, i) => row(c, h('i.chat-ctx-dot', { style: { background: `var(--ctx-${i % 8})` } }))),
         buffer ? row(buffer, h('i.chat-ctx-dot.buffer')) : null,
@@ -5084,7 +5086,8 @@ export class ChatView {
       ...(deferred.length ? [h('div.chat-ctx-label', { text: 'Not loaded until Claude uses them' }),
         h('div.chat-ctx-rows', null, deferred.map((c) => row(c, h('i.chat-ctx-dot.free'))))] : []),
       r.sections.length ? h('div.chat-ctx-folds', null, r.sections.map(fold)) : null,
-      h('div.chat-pop-foot', { text: `From /context, ${ago(report.ts)}.${Math.abs(used - r.used) > 5000 && used ? ` Now about ${kTokens(used)}.` : ''}` })];
+      // The breakdown's age is beside the title; here only that the conversation has moved on since.
+      Math.abs(used - r.used) > 5000 && used ? h('div.chat-pop-foot', { text: `Now about ${kTokens(used)}.` }) : null];
   }
 
   // ---------- the message box ----------

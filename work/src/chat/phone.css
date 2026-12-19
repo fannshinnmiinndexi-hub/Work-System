@@ -35,7 +35,8 @@ body.phone .chat-side { position: absolute; top: 0; bottom: 0; left: 0; z-index:
 body.phone #chat::before { content: ''; position: absolute; inset: 0; z-index: 29; background: #00000052; }
 body.phone #chat.side-hidden::before { display: none; }
 body.phone .chat-side-row { height: 44px; }
-body.phone .chat-row { height: 44px; }
+body.phone .chat-row, body.phone .chat-row:hover, body.phone .chat-row.on { height: 44px; padding-right: 42px; } /* ⋯ always shows */
+body.phone #chat .chat-row > .icon-btn.chat-row-more { top: 6px; right: 6px; }
 body.phone .chat-folder { height: 40px; font-size: 14px; }
 body.phone #chat .icon-btn.chat-row-more, body.phone #chat .chat-folder .chat-row-more, body.phone .chat-side-more { opacity: .75; width: 32px; height: 32px; }
 body.phone .chat-side-foot { height: 60px; }
