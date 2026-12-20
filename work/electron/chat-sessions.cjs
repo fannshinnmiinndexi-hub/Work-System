@@ -40,6 +40,70 @@ function fitLine(line, limit) {
   return Buffer.byteLength(text) <= limit ? text : '';
 }
 
+// For the phone (her report, 2026-12-20: a 119 MB conversation stayed blank after the app was closed and
+// opened again; 135 pieces, 70 MB). Nearly all of it was screenshots from tool steps, each written twice,
+// and Claude Code's own request records. A long line goes without what Chat doesn't draw; a tool step's
+// images stay only in the file's last PHONE_IMAGES bytes (so while she follows it, too), a note in place
+// of older ones. Her own images stay.
+const PHONE_LINE = 16 * 1024; // shorter lines go as they are
+const PHONE_IMAGES = 2 * 1024 * 1024;
+const PHONE_SCAN = 32 * 1024 * 1024; // the most of the file gone through for one answer
+const PHONE_NOTE = '[Older image: open this conversation on the PC to see it]';
+// What transcript.js take() reads. Any other long line goes as {}: still a line, since an /effort is
+// placed by the number of lines before it (chat.js keepEffort).
+const DRAWN = new Set(['user', 'assistant', 'system', 'attachment', 'summary', 'agent-name', 'agent-color', 'permission-mode']);
+
+function phoneLine(line, limit, images) {
+  if (line.length <= PHONE_LINE) return line;
+  let entry;
+  try { entry = JSON.parse(line); } catch { return fitLine(line, limit); }
+  if (!entry || typeof entry !== 'object') return '{}\n';
+  if (!DRAWN.has(entry.type) && typeof entry.uuid !== 'string') return '{}\n';
+  // Claude Code's second copy of a tool's result: Chat takes only its patch, IDs and answers.
+  const extra = entry.toolUseResult;
+  if (Array.isArray(extra) || typeof extra === 'string') delete entry.toolUseResult;
+  else if (extra && typeof extra === 'object') {
+    const cut = (v) => {
+      if (Array.isArray(v)) return v.map(cut);
+      if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === 'structuredPatch' ? x : cut(x)]));
+      return typeof v === 'string' && v.length > 8192 ? '' : v;
+    };
+    entry.toolUseResult = cut(extra);
+  }
+  if (!images && Array.isArray(entry.message?.content)) {
+    for (const b of entry.message.content) {
+      if (b?.type === 'tool_result' && Array.isArray(b.content)) b.content = b.content.map((x) => (x?.type === 'image' ? { type: 'text', text: PHONE_NOTE } : x));
+    }
+  }
+  const text = JSON.stringify(entry) + '\n';
+  return Buffer.byteLength(text) <= limit ? text : fitLine(text, limit);
+}
+
+// As much of the file from `from` as fits `limit` once each line is made for the phone, so a long
+// conversation is a few answers, not one for each long line. null: no whole line there (read's own way).
+function phonePiece(file, from, size, limit) {
+  const out = [];
+  let next = from, bytes = 0, full = false;
+  while (!full && next < size && next - from < PHONE_SCAN) {
+    let length = Math.min(CHUNK, size - next), buf = readRange(file, next, length);
+    while (buf.indexOf(0x0a) < 0 && length < Math.min(LINE_MAX, size - next)) {
+      length = Math.min(length * 2, LINE_MAX, size - next);
+      buf = readRange(file, next, length);
+    }
+    const start = next;
+    let at = 0;
+    for (let nl = buf.indexOf(0x0a); nl >= 0; nl = buf.indexOf(0x0a, at)) {
+      const text = phoneLine(buf.subarray(at, nl + 1).toString('utf8'), limit, size - (start + at) <= PHONE_IMAGES);
+      const n = Buffer.byteLength(text);
+      if (out.length && bytes + n > limit) { full = true; break; }
+      out.push(text); bytes += n;
+      at = nl + 1; next = start + at;
+    }
+    if (!at) break;
+  }
+  return next > from ? { text: out.join(''), next, size } : null;
+}
+
 const folderKey = (cwd) => String(cwd || '').replace(/[^A-Za-z0-9]/g, '-');
 
 function readRange(file, start, length) {
@@ -133,7 +197,8 @@ function createChatSessions({ home }) {
   }
 
   // limit: through Work Remote, the most it answers at once (REMOTE_READ).
-  function read(cwd, id, from = 0, account, limit) {
+  // phone: for Work Chat Android, without what would hold it up (phoneLine).
+  function read(cwd, id, from = 0, account, limit, phone = false) {
     const file = fileOf(cwd, id, account);
     if (!file) return { missing: true };
     const size = fs.statSync(file).size;
@@ -150,6 +215,10 @@ function createChatSessions({ home }) {
     from = Number.isSafeInteger(from) && from >= 0 ? from : 0;
     if (from > size) from = 0; // the file was replaced
     if (from === size) return { text: '', next: from, size };
+    if (phone && limit) {
+      const piece = phonePiece(file, from, size, limit);
+      if (piece) return piece;
+    }
     let length = Math.min(limit || CHUNK, size - from);
     for (;;) {
       const buf = readRange(file, from, length);

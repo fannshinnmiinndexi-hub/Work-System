@@ -603,6 +603,28 @@ test('Chat on the phone: the PC’s Chat, in step, both used at once', { timeout
     await until(() => phone.evaluate((id) => window.__app?.chat?.phone && window.__app.chat.current?.id === id && !window.__app.chat.el.classList.contains('is-empty'), id).catch(() => false),
       'Opened again, the phone did not come back to the conversation it showed.', 30000);
 
+    // Her report, 2026-12-20: opened again, a long conversation was a blank page. A sync that redraws while
+    // it's still being read leaves Loading… there, and then the conversation shows.
+    await until(() => phone.evaluate((id) => { const S = window.__app.chat.sessions.get(id); return S?.loaded && !S.pulling && !S.prompt && !S.outbox.length; }, id), 'Opened again, the phone did not read the conversation.', 30000);
+    const opening = await phone.evaluate(async (id) => {
+      const c = window.__app.chat, S = c.sessions.get(id), real = window.cw.chat.read;
+      let go; const gate = new Promise((r) => { go = r; });
+      window.cw.chat.read = async (...a) => { await gate; return real(...a); };
+      try {
+        await S.pulling;
+        S.loaded = false; S.offset = 0; S.t = new S.t.constructor();
+        const opened = c.openSession(id);
+        await new Promise((r) => setTimeout(r, 100));
+        c.redraw(S);
+        const during = c.turns.textContent;
+        go(); await opened;
+        return { during, after: c.turns.textContent };
+      } finally { go(); window.cw.chat.read = real; }
+    }, id);
+    assert.match(opening.during, /Loading…/, 'A redraw wiped Loading… while the conversation was being read.');
+    assert.match(opening.after, /Fake reply to/, 'Read, the conversation did not show.');
+    assert.doesNotMatch(opening.after, /Loading…/);
+
     // Off: the phone is cut off, and the PC's address answers nothing.
     await pc.evaluate(() => window.cw.chat.phone.set(false));
     await until(() => phone.evaluate(() => !!document.querySelector('.phone-banner')), 'The phone did not say it lost the PC.');

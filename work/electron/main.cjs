@@ -1392,10 +1392,11 @@ handleWork('chat:find', (e, id) => {
 });
 // Through Work Remote, a smaller piece at a time (one message carries it).
 // Through Work Remote a piece at most REMOTE_READ; to her phone (Work Chat Android, compressed on its way:
-// phone.cjs) PHONE_READ, so a long conversation opens in a few round trips, not a hundred.
+// phone.cjs) PHONE_READ, without what Chat doesn't draw and older tool images (chat-sessions.cjs phoneLine),
+// so a long conversation opens in a few round trips, not a hundred.
 const PHONE_READ = 1024 * 1024;
 // now: this PC's clock, so a phone or a PC in control can put the transcript's times on its own (chat.js hostClock).
-handleWork('chat:read', (e, id, from, account) => ({ ...chats.read(claudeWorkspace(e), id, from, chatAccount(account), e[delegated] ? (e[fromPhone] ? PHONE_READ : REMOTE_READ) : undefined), now: Date.now() }));
+handleWork('chat:read', (e, id, from, account) => ({ ...chats.read(claudeWorkspace(e), id, from, chatAccount(account), e[delegated] ? (e[fromPhone] ? PHONE_READ : REMOTE_READ) : undefined, !!e[fromPhone]), now: Date.now() }));
 handleWork('chat:usage', (_e, account) => chats.usage(chatAccount(account)));
 handleWork('chat:commands', (e, account) => chats.commands(claudeWorkspace(e), chatAccount(account)));
 // connected: a disposable Work (tests, a preview) reads a fixture, not Claude Code's own files,

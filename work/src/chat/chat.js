@@ -1871,8 +1871,10 @@ export class ChatView {
       const wait = h('div.chat-loading', null, h('div.chat-note', { text: 'Loading…' }));
       this.turns.replaceChildren(wait);
       const slow = setTimeout(() => { if (this.current === S && !S.loaded) wait.append(this.resumeCard(S)); }, 2500);
+      S.opening = true; // Loading… stays until it's read (render)
       await this.pull(S);
       clearTimeout(slow);
+      S.opening = false;
       S.loaded = true;
     }
     if (this.current === S && S.readError && !S.t.entries.length) {
@@ -1907,7 +1909,7 @@ export class ChatView {
           if (!(await this.resume(S))) return failed('Not resumed.');
         }
         step('Loading the conversation…');
-        S.loaded = true; S.offset = 0; S.t = new Transcript(); S.pulling = null;
+        S.opening = false; S.loaded = true; S.offset = 0; S.t = new Transcript(); S.pulling = null;
         await this.pull(S);
         if (S.readError) return failed(`Couldn’t read it: ${S.readError}`);
         if (this.current === S) this.render();
@@ -1943,8 +1945,10 @@ export class ChatView {
             if (S.hold) S.t.hold = S.hold; // a rewind Claude Code hasn't written yet
             if (r.next < S.offset) { S.offset = 0; continue; }
           }
-          if (!r.text) { S.offset = r.next; break; }
+          const from = S.offset;
           S.offset = r.next;
+          // Nothing to show in this piece (a line too long to send): on to the next, unless that's all there is.
+          if (!r.text) { if (r.next >= r.size || r.next === from) break; continue; }
           const { added, updated, cut } = S.t.feed(r.text);
           if (added.length || updated.length || cut) changed = true;
           if (S.hold && !S.t.hold) S.hold = null; // Claude Code's next message made the rewind its own
@@ -3198,6 +3202,10 @@ export class ChatView {
   render() {
     const S = this.current;
     if (!S) return;
+    // Still being read for the first time (openSession): Loading… stays. The phone's first sync redrew it
+    // with nothing read yet, and a long conversation was a blank page (her report, 2026-12-20). A question
+    // of Claude's or a message she just sent shows all the same.
+    if (S.opening && !S.prompt && !S.outbox.length) { this.updateTitle(); this.renderStatus(); return; }
     if (this.pinned && this.pinned !== S) this.pinned = null;
     // Another conversation on screen: placed at once, not glided to (toBottom, glide), nothing fading.
     this.fxFresh = this.drawn !== S;

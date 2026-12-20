@@ -200,3 +200,52 @@ test('chat-sessions through Work Remote: pieces no bigger than the limit; a line
   assert.deepEqual(got[3].message.content, [{ type: 'text', text: '[Image not shown through Work Remote]' }, { type: 'text', text: 'See this' }]);
   assert.equal(chats.read(cwd, ID, 0).text, lines.join('\n') + '\n', 'without a limit, as before');
 });
+
+// Her report, 2026-12-20: a 119 MB conversation didn't come back on the phone after the app was closed.
+test('chat-sessions for the phone: a long conversation in a few pieces, all its words, only newer tool images', (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-phone-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const cwd = 'E:\\Phone';
+  const dir = path.join(home, '.claude', 'projects', folderKey(cwd));
+  fs.mkdirSync(dir, { recursive: true });
+  const ts = '2026-12-20T08:00:00.000Z';
+  const image = (n) => ({ type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'A'.repeat(n) } });
+  const step = (n) => [
+    line({ type: 'assistant', uuid: 'a' + n, timestamp: ts, message: { model: 'claude-opus-5-5', content: [{ type: 'tool_use', id: 't' + n, name: 'Read', input: {} }] } }),
+    line({ type: 'user', uuid: 'r' + n, timestamp: ts, message: { content: [{ type: 'tool_result', tool_use_id: 't' + n, content: [{ type: 'text', text: 'Step ' + n }, image(300000)] }] },
+      toolUseResult: n % 2 ? [image(300000)] : { type: 'image', file: { base64: 'A'.repeat(300000) }, structuredPatch: [{ oldStart: 1, newStart: 1, lines: ['+é'] }] } }),
+    line({ type: 'api-request-blob', data: 'B'.repeat(200000) }),
+  ];
+  const lines = [
+    line({ type: 'user', uuid: 'u1', timestamp: ts, message: { content: [image(50000), { type: 'text', text: 'See this — 你好' }] } }),
+    ...Array.from({ length: 40 }, (_, n) => step(n)).flat(),
+    line({ type: 'assistant', uuid: 'end', timestamp: ts, message: { model: 'claude-opus-5-5', content: [{ type: 'text', text: 'Done.' }] } }),
+  ];
+  const file = path.join(dir, ID + '.jsonl');
+  const whole = lines.join('\n') + '\n';
+  fs.writeFileSync(file, whole + '{"type":"user","half'); // a line still being written
+  const chats = createChatSessions({ home });
+  const limit = 1024 * 1024;
+  let from = 0, text = '', reads = 0;
+  for (; reads < 50; reads++) {
+    const r = chats.read(cwd, ID, from, '', limit, true);
+    assert.ok(Buffer.byteLength(r.text) <= limit, 'each piece fits');
+    if (r.next === from) break;
+    assert.ok(r.text, 'a piece that moves on has lines');
+    text += r.text; from = r.next;
+  }
+  assert.equal(from, Buffer.byteLength(whole), 'to the last whole line');
+  assert.ok(reads <= 5, reads + ' reads');
+  const got = parseTranscript(text), full = parseTranscript(whole);
+  assert.equal(got.meta.lines, full.meta.lines, 'the same number of lines');
+  const bare = (x) => x.entries.map((e) => (e.kind === 'tool' ? { ...e, result: { ...e.result, images: 0, text: e.result.text.split('\n')[0] } } : e));
+  assert.deepEqual(bare(got), bare(full), 'the same conversation, her own image and the patches too');
+  const tools = got.entries.filter((e) => e.kind === 'tool');
+  assert.equal(tools[0].result.images.length, 0);
+  assert.match(tools[0].result.text, /Older image/);
+  assert.equal(tools.at(-1).result.images.length, 1, 'the newest steps keep theirs');
+  // Followed as it goes: a new step comes with its image.
+  fs.writeFileSync(file, whole + step(99).join('\n') + '\n');
+  const more = chats.read(cwd, ID, from, '', limit, true);
+  assert.equal(JSON.parse(more.text.split('\n')[1]).message.content[0].content[1].type, 'image');
+});

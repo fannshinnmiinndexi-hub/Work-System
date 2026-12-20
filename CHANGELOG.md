@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.3.13 — 2026-12-20
+
+- Work Chat Android opens long conversations again. After the app was closed, a conversation with many screenshots could stay a blank page: the phone read all of it from the start, each screenshot twice. Now the PC leaves out what Work Chat doesn't show, so one that took 135 requests and about 50 MB takes 5 and about 1 MB.
+- On the phone, older pictures from Claude's tool steps show as a short note; open the conversation on the PC to see them. The newest ones, the pictures you sent and all the text are still there.
+- "Loading…" stays on screen until the conversation is there. On the phone, a sync could wipe it and leave the page empty.
+
 ## 3.3.12 — 2026-12-20
 
 - The browser panel shows only the browser of the session you're in, and the button that listed the others is gone. In Work Chat that's the conversation on screen, and a side chat uses its conversation's browser; in Work, the agent whose terminal tab you pick.
