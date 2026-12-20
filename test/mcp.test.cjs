@@ -211,6 +211,31 @@ test('the browser relay still says nothing about tools, and old hellos stay vali
   } finally { pipe.close(); }
 });
 
+// Claude Code in the Claude app: no Work token, so only work_session (agent-sessions.cjs).
+test('without a token the relay gets work_session alone, and nothing from a Work that offers none', async () => {
+  const dir = fixture(''), seen = [];
+  const wrong = () => assert.fail('A window call from outside Work');
+  const asked = [['initialize', { protocolVersion: '2025-06-18' }], ['tools/list'], ['tools/call', { name: 'browser_inspect' }],
+    ['tools/call', { name: 'work_terminal', arguments: { action: 'run', command: 'dir' } }],
+    ['tools/call', { name: 'work_session', arguments: { action: 'start', folder: 'E:\\x', message: '你好' } }]];
+  let pipe = startMcpPipe({ fixture: dir, resolveWindow: wrong, call: wrong, callOutside: async command => { seen.push(command); return { result: { session: 's' } }; } });
+  try {
+    await pipe.ready;
+    const replies = await relay(dir, asked);
+    assert.deepEqual(replies.get(1).result.tools.map(t => t.name), ['work_session']);
+    assert.equal(replies.get(2).result.content[0].text, NOT_IN_WORK);
+    assert.equal(replies.get(3).result.isError, true);
+    assert.deepEqual(JSON.parse(replies.get(4).result.content[0].text), { session: 's' });
+    assert.deepEqual(seen.map(c => [c.action, c.op, c.message]), [['session', 'start', '你好']]);
+  } finally { pipe.close(); }
+  const bare = fixture('');
+  pipe = startMcpPipe({ fixture: bare, resolveWindow: wrong, call: wrong });
+  try {
+    await pipe.ready;
+    assertFallback(await relay(bare, calls));
+  } finally { pipe.close(); }
+});
+
 test('with --computer and no Work, the fallback is named work-computer', async () => {
   const replies = await relay(fixture(), calls, {}, ['--computer']);
   assert.equal(replies.get(0).result.serverInfo.name, 'work-computer');

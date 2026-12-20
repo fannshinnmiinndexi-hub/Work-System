@@ -27,7 +27,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 // `frames`, `turns`: the border around a panel an agent uses, the ring where it clicks, and when it
 // finishes or waits for her (agent-frame.cjs). `handing(record, text, id)`: the pop-up for a sign-in
 // handoff (`id`: the terminal it leads to, if she isn't there); returns what takes it away. `profiles`: MiniBrowser's profiles for browser_profiles (main.cjs openProfileTab), { list, open }.
-function startAgentBridge({ workData, fixture, scripts, windows, terminals, servers, computer, profiles, taskWindow, reveal, blocked = () => false, frames, turns, handing = () => () => {} }) {
+function startAgentBridge({ workData, fixture, scripts, windows, terminals, servers, computer, profiles, taskWindow, sessions, reveal, blocked = () => false, frames, turns, handing = () => () => {} }) {
   const file = path.join(workData, 'bridge.json');
 
   // Work's own page, for its browser panel: open it, list and switch tabs (browser.js, agent*).
@@ -329,6 +329,11 @@ function startAgentBridge({ workData, fixture, scripts, windows, terminals, serv
       if (!tw) throw new Error('There is no task list in this Work.');
       return tw.agentWindow(op);
     }
+    // Work Chat conversations an agent starts and goes on in (agent-sessions.cjs).
+    if (command.action === 'session') {
+      if (!sessions) throw new Error('Work Chat sessions are not available in this Work.');
+      return sessions.call(command);
+    }
     // MiniBrowser's profiles, and a page opened with one's sign-ins as a new tab of this panel.
     if (command.action === 'profiles') {
       if (!profiles) throw new Error('MiniBrowser profiles are not available in this Work.');
@@ -440,6 +445,7 @@ function startAgentBridge({ workData, fixture, scripts, windows, terminals, serv
   return {
     async start() {
       pipe = startMcpPipe({ fixture,
+        callOutside: sessions ? async command => ({ result: await sessions.call(command, { fromOutside: true }) }) : undefined,
         resolveWindow: (claimed, _pids, token) => {
           const id = terminals.windowForToken(token);
           return id !== undefined && (claimed === null || Number(claimed) === id) ? id : null;

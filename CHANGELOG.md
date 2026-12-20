@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.3.14 — 2026-12-20
+
+- Agents can start Work Chat sessions, go on in them and read their replies (`work_session`, one of Work's built-in agent tools, so every mode that has them has it). The sessions show in Work Chat's sidebar like any other. With **Agent tools… › Sessions from outside Work** on, Claude Code in the Claude app can do it too, by voice for one. Agents reach only the sessions started this way, and can't start one in Bypass.
+
 ## 3.3.13 — 2026-12-20
 
 - Work Chat Android opens long conversations again. After the app was closed, a conversation with many screenshots could stay a blank page: the phone read all of it from the start, each screenshot twice. Now the PC leaves out what Work Chat doesn't show, so one that took 135 requests and about 50 MB takes 5 and about 1 MB.

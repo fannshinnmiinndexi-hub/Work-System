@@ -78,6 +78,20 @@ const TOOLS = [
     } },
   },
   {
+    name: 'work_session',
+    description: "Start Claude Code sessions as Work Chat conversations, go on in them and read their replies. Each shows in Work Chat's sidebar under its folder, where the user can watch it, answer its questions and go on in it. options lists the folders, modes and permissions; start begins one in a folder with its first message (it knows nothing of this conversation: say all it needs); send writes the next message (queued if it is working); read gives its state and latest reply; list shows the ones started with this tool; show brings one up for the user. state: working, waiting for the user (a permission or question, only the user can answer it in Work), ready, or not running (send picks it up again). wait holds the call until it is done. Only sessions started with this tool can be sent to or read.",
+    inputSchema: { type: 'object', properties: {
+      action: { type: 'string', enum: ['options', 'list', 'start', 'send', 'read', 'show'], description: 'Default list' },
+      folder: { type: 'string', description: 'For start: the whole path of the folder it runs in' },
+      mode: { type: 'string', description: "For start: a mode's id from options (default: the user's own default)" },
+      permissions: { type: 'string', enum: ['ask', 'acceptEdits', 'auto'], description: 'For start (default ask: the user approves in Work). Use another only when the user said so' },
+      message: { type: 'string', description: 'For start and send: the message, in plain words (not starting with / or !)' },
+      session: { type: 'string', description: 'For send, read and show: the session id from start or list' },
+      wait: { type: 'number', description: 'For start, send and read: seconds to wait for it to finish (default 0, at most 100)' },
+      show: { type: 'boolean', description: 'For start: true brings Work Chat up on it' },
+    } },
+  },
+  {
     name: 'browser_tabs',
     description: "The tabs of this session's browser in Work (other sessions have their own): list them (index, title, URL, which one you are in: active; userIsLookingAtThis marks another one the user has in view), select one (the tools then act on it), open a new one (optionally at a URL), or close one (a profile tab from browser_profiles too). A link that opens a new window opens as a new tab, and the tools go on in it (browser_click says openedNewTab). downloads lists this browser's downloads, newest last: name, state (progressing, completed, cancelled, interrupted), bytes, and the path it is saved to (into the user's Downloads folder, without a dialog); waitingForUser says one waits on a dialog only the user can answer. A new tab, a click or a navigate whose link is a file says download (name, path): it is not a failure, don't retry.",
     inputSchema: { type: 'object', properties: {
@@ -180,7 +194,7 @@ const TOOLS = [
   },
 ];
 
-const INSTRUCTIONS = "Use Work's live browser tabs with the panel open or closed, including when Work is minimized or hidden. This session has its own browser: other sessions, also in the same folder, have their own tabs and work at the same time. If the user uses the page you are on, your next action there waits until they have been away from it for 15 seconds, then goes on; a reply with paused says why nothing was sent. Ordinary actions never open the panel, reveal the window or take focus. Use browser_open_panel only to explicitly show the browser panel, work_panel to show or hide the files, terminal or browser panel, or Work Chat's whole right side, when the user asks, work_open_file to show the user a file or folder, work_tasks to show the user their task list, and work_terminal to run commands where the user sees them. To attach or upload a file, use browser_upload: the Windows file picker doesn't open for your clicks. For a site that needs the user's sign-in, open it with browser_profiles. Dev servers come from .work/launch.json and .claude/launch.json.";
+const INSTRUCTIONS = "Use Work's live browser tabs with the panel open or closed, including when Work is minimized or hidden. This session has its own browser: other sessions, also in the same folder, have their own tabs and work at the same time. If the user uses the page you are on, your next action there waits until they have been away from it for 15 seconds, then goes on; a reply with paused says why nothing was sent. Ordinary actions never open the panel, reveal the window or take focus. Use browser_open_panel only to explicitly show the browser panel, work_panel to show or hide the files, terminal or browser panel, or Work Chat's whole right side, when the user asks, work_open_file to show the user a file or folder, work_tasks to show the user their task list, work_session to start and go on with other Claude Code sessions in Work Chat, and work_terminal to run commands where the user sees them. To attach or upload a file, use browser_upload: the Windows file picker doesn't open for your clicks. For a site that needs the user's sign-in, open it with browser_profiles. Dev servers come from .work/launch.json and .claude/launch.json.";
 
 // work-computer: the same pipe, for `work-mcp.exe --computer` (computer.cjs does the work).
 const COMPUTER_NOT_IN_WORK = 'This agent is not running in a Work terminal, so computer use through Work is not available. Start the agent from a terminal inside Work.';
@@ -337,7 +351,14 @@ async function callComputerTool(call, name, args = {}) {
   return { content: [{ type: 'text', text: typeof r.result === 'string' ? r.result : JSON.stringify(r.result, null, 2) }] };
 }
 
+// An agent outside Work's terminals (the Claude app's Claude Code): only work_session, and only once the
+// user turned it on (agent-sessions.cjs).
+const OUTSIDE_INSTRUCTIONS = 'Work is running, but this agent is not in one of its terminals, so it has only work_session: start Claude Code sessions in Work Chat, go on in them and read their replies.';
+const callOutsideTool = (call, name, args) => (name === 'work_session' ? callTool(call, name, args)
+  : { content: [{ type: 'text', text: NOT_IN_WORK }], isError: true });
+
 const FAMILIES = {
+  outside: { name: 'work-browser', tools: TOOLS.filter(t => t.name === 'work_session'), instructions: OUTSIDE_INSTRUCTIONS, callTool: callOutsideTool },
   browser: { name: 'work-browser', tools: TOOLS, instructions: INSTRUCTIONS, callTool },
   computer: { name: 'work-computer', tools: COMPUTER_TOOLS, instructions: COMPUTER_INSTRUCTIONS, callTool: callComputerTool },
 };
@@ -352,6 +373,7 @@ async function callTool(call, name, args = {}) {
     work_open_file: { action: 'open-file', path: args.path, line: args.line },
     work_tasks: { action: 'tasks', op: args.action || 'show' },
     work_terminal: { action: 'terminal', op: args.action || 'list', tab: args.tab, command: args.command, wait: args.wait, lines: args.lines },
+    work_session: { action: 'session', op: args.action || 'list', folder: args.folder, mode: args.mode, permissions: args.permissions, message: args.message, session: args.session, wait: args.wait, show: args.show },
     browser_click: { action: 'click', ref: args.ref, text: args.text, selector: args.selector, nth: args.nth, expect: args.expect },
     browser_fill: { action: 'fill', ref: args.ref, label: args.label, selector: args.selector, nth: args.nth, value: args.value },
     browser_upload: { action: 'upload', files: args.files, ref: args.ref, text: args.text, selector: args.selector, nth: args.nth, drop: args.drop === true, expect: args.expect },
@@ -398,6 +420,9 @@ function pipeName(fixture, home = homedir()) {
 
 // `tools`: "computer" from `work-mcp.exe --computer`, else the browser tools. `agent`: the
 // program that started the relay (claude.exe, codex.exe…), for the approval pop-up.
+// Without a token, from outside Work's terminals: it says so, and gets the outside family alone.
+const outsideHello = msg => msg?.v === 1 && msg.outside === true && msg.token === undefined && msg.tools === undefined;
+
 function validHello(msg, token) {
   return msg?.v === 1 && typeof msg.token === 'string' &&
     /^[0-9a-f]{64}$/.test(msg.token) &&
@@ -409,7 +434,7 @@ function validHello(msg, token) {
     (msg.agent === undefined || (typeof msg.agent === 'string' && msg.agent.length <= 260 && !/[\x00-\x1f]/.test(msg.agent)));
 }
 
-function startMcpPipe({ token, fixture, resolveWindow, call }) {
+function startMcpPipe({ token, fixture, resolveWindow, call, callOutside }) {
   const clients = new Set();
   const server = net.createServer({ allowHalfOpen: true }, socket => {
     if (clients.size >= 64) { socket.destroy(); return; }
@@ -439,6 +464,13 @@ function startMcpPipe({ token, fixture, resolveWindow, call }) {
         if (!authenticated) {
           let hello;
           try { hello = JSON.parse(line); } catch { socket.destroy(); return; }
+          if (callOutside && outsideHello(hello)) {
+            identity = { outside: true };
+            authenticated = true;
+            clearTimeout(deadline);
+            socket.write('OK\n');
+            continue;
+          }
           if (!validHello(hello, token)) { socket.destroy(); return; }
           window = resolveWindow(hello.window, hello.pids, hello.token);
           if (window == null && !token) { socket.destroy(); return; }
@@ -456,7 +488,7 @@ function startMcpPipe({ token, fixture, resolveWindow, call }) {
         // so we can send the pending responses before closing its output.
         if (msg?.method === 'notifications/work-mcp-stdin-closed' && msg.id === undefined) { drain(); return; }
         if (pending.size >= 64 || socket.writableLength > 32 * 1024 * 1024) { socket.destroy(); return; }
-        const job = handle(msg, send, command => window == null || (!token && resolveWindow(identity.window, identity.pids, identity.token) !== window) ? null : call(window, command, identity),
+        const job = identity.outside ? handle(msg, send, callOutside, FAMILIES.outside) : handle(msg, send, command => window == null || (!token && resolveWindow(identity.window, identity.pids, identity.token) !== window) ? null : call(window, command, identity),
           identity.tools === 'computer' ? FAMILIES.computer : FAMILIES.browser);
         pending.add(job);
         job.finally(() => pending.delete(job));

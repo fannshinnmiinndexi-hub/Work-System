@@ -83,16 +83,19 @@ internal static class WorkMcp
             string fixture = Environment.GetEnvironmentVariable("WORK_USER_DATA");
             fixture = String.IsNullOrEmpty(fixture) ? null : Path.GetFullPath(fixture);
             string token = Environment.GetEnvironmentVariable("WORKSPACE_BROWSER_TOKEN");
-            if (String.IsNullOrEmpty(token)) return null;
+            // Outside Work's terminals (the Claude app): only work_session, which Work lets through if the user turned it on.
+            bool outside = String.IsNullOrEmpty(token);
+            if (outside && computer) return null;
             string window = Environment.GetEnvironmentVariable("WORKSPACE_WINDOW_ID");
             uint windowId;
             if (!UInt32.TryParse(window, NumberStyles.None, CultureInfo.InvariantCulture, out windowId)) window = null;
             pipe = new NamedPipeClientStream(".", PipeName(fixture), PipeDirection.InOut, PipeOptions.Asynchronous,
                                              System.Security.Principal.TokenImpersonationLevel.Identification);
             var timer = Stopwatch.StartNew();
-            pipe.Connect(3000);
+            pipe.Connect(outside ? 500 : 3000); // outside, Work often isn't running: don't hold the session up
             string agent;
             var greeting = new Dictionary<string, object> { { "v", 1 }, { "token", token }, { "pids", Ancestors(out agent) }, { "window", window } };
+            if (outside) { greeting.Remove("token"); greeting["window"] = null; greeting["outside"] = true; }
             if (computer) greeting["tools"] = "computer";
             if (agent != null) greeting["agent"] = agent;
             byte[] hello = Utf8.GetBytes(Json.Serialize(greeting) + "\n");

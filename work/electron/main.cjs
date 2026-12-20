@@ -34,6 +34,7 @@ const { createPage } = require('./browser-view.cjs');
 const { createBrowserPermissions } = require('./browser-permissions.cjs');
 const { createTerminalNotifications } = require('./terminal-notifications.cjs');
 const { createTasks } = require('./tasks.cjs');
+const { createAgentSessions } = require('./agent-sessions.cjs');
 const { setPageTheme } = require('../../src/page-theme.cjs');
 const { reserveDownload } = require('../../src/downloads.cjs');
 const themes = require('../../src/themes.cjs');
@@ -1258,7 +1259,8 @@ handleWork('state:set', (e, patch) => {
     remoteIcons.get(record)?.menu(); // its tray menu names the folder
   }
   // Computer use changes only through computer:set, which also ends its approvals.
-  const { theme, palette, computerUse, ...rest } = patch || {};
+  // So do work_session's switch and its list of conversations (agent-sessions.cjs).
+  const { theme, palette, computerUse, agentSessionsOutside, agentSessions: _started, ...rest } = patch || {};
   if (theme) setAppearance({ theme });
   return state.write(rest);
 });
@@ -1310,10 +1312,10 @@ const lookedAt = win => win.isFocused() && !win.isMinimized();
 // Work Chat conversations in a folder's window (phoneUnit: opened hidden in the tray if it has none).
 // Not in Work Remote's lite app; on test data only with WORK_TASKS_DREAMING (tasks.cjs findList).
 // Memory setup is Dreaming's, which Work Remote doesn't ship: loaded only here, in the full app.
+const openChatOn = (unit, open) => { const drawn = whenChatDrawn(unit, 400); unit.win.webContents.send('app:chat', open); drawn.then(() => showUnit(unit)); };
 if (!remoteOnly) tasks = createTasks({ state, appearance, isolated, packaged: app.isPackaged,
   memorySetup: require('../../dreaming/electron/memory-setup.cjs'),
-  chatIn: (folder) => phoneUnit(folder),
-  openChat: (unit, open) => { const drawn = whenChatDrawn(unit, 400); unit.win.webContents.send('app:chat', open); drawn.then(() => showUnit(unit)); } });
+  chatIn: (folder) => phoneUnit(folder), openChat: openChatOn });
 const terminals = startTerminals({
   handleWork, onWork, ownRecord, env: windowId => ({ ...bridge.env(windowId), ...typedClaudeAlerts() }), agentBin: path.join(SCRIPTS, 'agent-bin'),
   // No pop-up for a terminal she's looking at: in view, in the focused, unminimized window.
@@ -1680,9 +1682,13 @@ handleWork('computer:log', () => computer.log());
 handleWork('computer:clear-log', () => computer.clearLog());
 // Claude's browser and computer-use tools work through Work Remote too: Claude Code runs on the host,
 // and acts on the host's pages and screen while another PC controls it (her ask, 2026-12-03).
+// work_session: agents start Work Chat conversations, from outside Work too when she turned it on.
+const agentSessions = remoteOnly ? null : createAgentSessions({ state, chatIn: (folder) => phoneUnit(folder), openChat: openChatOn, find: (id) => chats.find(id) });
+handleWork('sessions:outside', (e) => (e[delegated] || !agentSessions ? null : agentSessions.outside()));
+handleWork('sessions:set-outside', (e, on) => { if (e[delegated] || !agentSessions) throw new Error('Only on this PC.'); return agentSessions.setOutside(on === true); });
 const bridge = startAgentBridge({ workData, fixture: isolated ? workData : undefined, scripts: SCRIPTS, windows, terminals, servers,
   computer, frames: agentFrames, turns: agentTurns, handing, profiles: { list: () => miniProfiles().profileList(), open: openProfileTab, bookmarks: (p, q) => miniProfiles().profileBookmarks(p, q) },
-  taskWindow: () => tasks, reveal: (record) => { if (record.win.isMinimized()) record.win.restore(); record.win.show(); record.win.focus(); } });
+  taskWindow: () => tasks, sessions: agentSessions, reveal: (record) => { if (record.win.isMinimized()) record.win.restore(); record.win.show(); record.win.focus(); } });
 const files = startFiles({ handleWork, isAppWindow, senderWindow, sameDir, scripts: SCRIPTS,
   canOperate: e => !remote.blocksLocal(recordOf(e.sender)),
   canWatch: (e, folder) => { const r = ownRecord(e); return remote.mode(r) !== 'remote' && (!remote.blocksLocal(r) || sameDir(r?.workspace, folder)); },

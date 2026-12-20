@@ -1634,12 +1634,12 @@ export class ChatView {
   // The task list's run or Check (work/electron/tasks.cjs): a new conversation in this window's folder,
   // started with the item's first message, in the permission mode she gave it (ask: Manual, as any
   // conversation asks). It runs whether or not it's on screen; tasks.cjs shows it for Check. Its id.
-  startTask({ message, permission } = {}) {
+  startTask({ message, permission, mode: preset } = {}) {
     if (typeof message !== 'string' || !message.trim()) throw new Error('No first message.');
     if (!this.defaults.connected) throw new Error('Work Chat has no Claude Code here.');
     const mode = { ask: 'manual', acceptEdits: 'acceptEdits', auto: 'auto', bypass: BYPASS }[permission] || 'manual';
     const S = this.session(crypto.randomUUID());
-    S.mode = this.settings.mode;
+    S.mode = preset || this.settings.mode;
     S.config = null;
     S.pending = { permission: mode };
     S.loaded = true;
@@ -1647,6 +1647,50 @@ export class ChatView {
     this.post(S, { text, images: [], dirs: [], at: Date.now(), draft: { value: text, attach: [] } }).catch(() => {});
     this.renderSide();
     return S.id;
+  }
+
+  // work_session (work/electron/agent-sessions.cjs): an agent starts a conversation here, goes on in it and
+  // reads it. Nothing here shows it or moves the typing focus.
+  async agentOptions() {
+    const { presets } = await this.loadModes();
+    return { folders: this.sideFolders(), modes: presets.map((p) => p.id), defaultMode: this.defaultMode(presets) || this.settings.mode || 'full' };
+  }
+  async agentStart({ message, permission, mode }) {
+    if (this.paused()) throw new Error('Work Remote is using this window.');
+    this.modes = null; // a mode saved a moment ago counts
+    const { modes, defaultMode } = await this.agentOptions();
+    if (mode && !modes.includes(mode)) throw new Error(`No mode "${mode}". There are: ${modes.join(', ')}.`);
+    return { id: this.startTask({ message, permission, mode: mode || defaultMode }), mode: mode || defaultMode };
+  }
+  async agentSession(id, account) {
+    if (this.paused()) throw new Error('Work Remote is using this window.');
+    const S = this.session(id);
+    if (!S.loaded) { if (!S.term) S.account = account === 'claudee' ? 'claudee' : ''; await this.pull(S); S.loaded = true; }
+    return S;
+  }
+  async agentSend(id, text, account) {
+    const S = await this.agentSession(id, account);
+    if (S.covered || S.screen) throw new Error('Claude Code is waiting for the user in its terminal there.');
+    const msg = { text, images: [], dirs: [], at: Date.now(), draft: { value: text, attach: [] }, byAgent: true };
+    if (S.working || S.delivering || S.rewinding || S.prompt || S.answering || S.quietRun || S.queue?.length) {
+      (S.queue ||= []).push(msg);
+      this.renderQueue(S);
+      return { state: S.prompt ? 'waiting for the user' : 'working', queued: true };
+    }
+    this.post(S, msg).catch(() => {});
+    return { state: 'working' };
+  }
+  async agentRead(id, account) {
+    const S = await this.agentSession(id, account);
+    await this.pull(S);
+    const asks = S.prompt || S.alert === 'permission' || S.covered;
+    const state = asks ? 'waiting for the user' : S.working || S.delivering || S.outbox.length || S.queue?.length ? 'working' : this.isLive(S) ? 'ready' : 'not running';
+    // The reply to the last message; none while that message is still on its way.
+    const list = S.t.entries, last = list.findLastIndex((e) => e.kind === 'user' || e.kind === 'paste');
+    const reply = S.outbox.length ? '' : list.slice(last + 1).filter((e) => e.kind === 'agent' || e.kind === 'error').map((e) => e.text).join('\n\n');
+    const note = S.notes?.at(-1);
+    return { title: this.titleOf(S), state, ...(S.prompt?.question ? { question: S.prompt.question } : {}),
+      reply: reply.length > 12000 ? '…' + reply.slice(-12000) : reply, ...(typeof note === 'string' && note.startsWith('Not sent') ? { note } : {}) };
   }
 
   // A conversation in the list: shown; one of another folder, not running here, in that folder's window.
@@ -6112,7 +6156,7 @@ export class ChatView {
     else this.stick = true;
     this.redraw(S);
     if (this.pinned === S) requestAnimationFrame(() => this.placePin(true));
-    if (this.isShown(S)) this.boxOf(S).focus();
+    if (this.isShown(S) && !msg.byAgent) this.boxOf(S).focus();
     this.renderSide();
     const back = () => { this.putBackTo(S, msg); this.redraw(S); };
     try {

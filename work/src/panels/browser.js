@@ -502,8 +502,8 @@ export class BrowserPanel {
       overlay.addEventListener('mousedown', (e) => { if (e.target === overlay) close(); });
       document.body.append(overlay);
       const render = async () => {
-        let entries, status, settings;
-        try { [entries, status, settings] = await Promise.all([window.cw.agents.status(), away ? null : window.cw.computer.status(), away ? null : window.cw.computer.settings()]); }
+        let entries, status, settings, outside;
+        try { [entries, status, settings, outside] = await Promise.all([window.cw.agents.status(), away ? null : window.cw.computer.status(), away ? null : window.cw.computer.settings(), away ? null : window.cw.sessions.outside()]); }
         catch (error) { body.replaceChildren(h('div.at-note', { text: error.message })); return; }
         if (!overlay.isConnected) return;
         const kinds = away ? [['browser', 'Browser']] : [['browser', 'Browser'], ['computer', 'Computer']];
@@ -567,6 +567,19 @@ export class BrowserPanel {
             h('div.at-links', null,
               h('button.at-link', { type: 'button', text: 'Apps…', onclick: async () => { await this.computerApps(); render(); } }),
               h('button.at-link', { type: 'button', text: 'Activity…', onclick: () => this.computerActivity() }))));
+        }
+        // work_session from outside Work's terminals (her ask, 2026-12-20: Claude's voice in the Claude app starts Work Chat sessions).
+        if (!away && typeof outside === 'boolean') {
+          const sessions = h('button.at-switch' + (outside ? '.on' : ''), { type: 'button', role: 'switch', 'aria-checked': String(outside), 'aria-label': 'Sessions from outside Work',
+            onclick: async () => {
+              sessions.disabled = true;
+              await window.cw.sessions.setOutside(!outside).catch((error) => this.app.toast(error.message));
+              render();
+            } }, h('i'));
+          parts.push(h('div.at-section', null,
+            h('div.at-switch-row', null, h('span.at-name', { text: 'Sessions from outside Work' }), sessions),
+            h('div.at-note', { text: outside ? 'Claude Code in the Claude app or any terminal can start Work Chat sessions, go on in those and read their replies. They show in Work Chat’s sidebar.'
+              : 'Off. Only agents in Work’s terminals can start Work Chat sessions.' })));
         }
         body.replaceChildren(...parts);
       };

@@ -48,6 +48,8 @@ contextBridge.exposeInMainWorld('cw', {
   agents: { status: () => ipcRenderer.invoke('agents:status'), set: (name, action, server) => ipcRenderer.invoke('agents:set', name, action, server) },
   // Where a panel an agent uses is, for the border around it (agent-panels.js, agent-frame.cjs).
   agentPanel: (name, rect) => ipcRenderer.send('agent:panel', name, rect),
+  // Agent tools' switch: work_session for agents outside Work's terminals (agent-sessions.cjs).
+  sessions: { outside: () => ipcRenderer.invoke('sessions:outside'), setOutside: (on) => ipcRenderer.invoke('sessions:set-outside', on === true) },
   computer: {
     status: () => ipcRenderer.invoke('computer:status'), set: (on) => ipcRenderer.invoke('computer:set', on === true),
     clearApprovals: () => ipcRenderer.invoke('computer:clear-approvals'),
