@@ -252,6 +252,32 @@ test('a page handed to her to sign in: a pop-up until she is back or done', asyn
   assert.equal((await handing).handedBack, true);
   await until(async () => !(await shown()), 'The pop-up stayed after Continue.');
 
+  // She is in another session: its browser stays as it is, and the pop-up takes her to the one that asks.
+  await mcp(two, 'browser_navigate', { url: base + '/second' });
+  await work.evaluate(id => { const T = window.__app.terminal; T.activate(T.byPty(id)); }, two.id);
+  const view = () => work.evaluate(() => { const b = window.__app.browser, bar = document.querySelector('.handoff-bar');
+    return { key: b.set.key, bar: !!bar && bar.getClientRects().length > 0, open: !!window.__app.api.getPanel('browser') }; });
+  await work.evaluate(() => window.__app.closePanel('browser'));
+  await focused(true);
+  const away = mcp(one, 'browser_profiles', { action: 'handoff', message, timeout: 40 });
+  await until(async () => (await says())?.[2] === 'Open the page', 'No pop-up from the other session.');
+  assert.deepEqual(await view(), { key: 'term:' + two.id, bar: false, open: false });
+  await popup().locator('#open').click();
+  await until(async () => { const v = await view(); return v.key === 'term:' + one.id && v.bar && v.open; }, 'The pop-up did not lead to the page.');
+  await until(async () => !(await shown()), 'The pop-up stayed though she is there.');
+  await work.locator('.handoff-bar').getByRole('button', { name: 'Continue' }).click();
+  assert.equal((await away).handedBack, true);
+
+  // She goes there herself: the same.
+  await work.evaluate(id => { const T = window.__app.terminal; T.activate(T.byPty(id)); }, two.id);
+  const alone = mcp(one, 'browser_profiles', { action: 'handoff', message, timeout: 40 });
+  await until(shown, 'No pop-up.');
+  await work.evaluate(id => { const T = window.__app.terminal; T.activate(T.byPty(id)); }, one.id);
+  await until(async () => !(await shown()) && (await view()).bar, 'The pop-up stayed, or no bar.');
+  await work.locator('.handoff-bar').getByRole('button', { name: 'Cancel' }).click();
+  assert.equal((await alone).handedBack, false);
+  await focused(false);
+
   // Notifications off: none.
   await work.evaluate(() => window.__app.chat.saveSettings({ notify: 'off' }));
   const quiet = mcp(one, 'browser_profiles', { action: 'handoff', message, timeout: 40 });

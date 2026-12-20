@@ -76,7 +76,7 @@ function createTerminalNotifications({ appearance, openTerminal, openWindow }) {
   ipcMain.on('terminal-notification:action', (event, action) => {
     if (!popup || event.sender !== popup.webContents || event.senderFrame !== event.sender.mainFrame) return;
     const item = shown;
-    if (action === 'open' && item && !item.win.isDestroyed()) { if (item.kind === 'handoff') openWindow(item.win); else openTerminal(item.win, item.id); }
+    if (action === 'open' && item && !item.win.isDestroyed()) { if (item.kind === 'handoff' && !item.id) openWindow(item.win); else openTerminal(item.win, item.id); }
     if (action === 'open' || action === 'dismiss') dismiss(item);
   });
 
@@ -97,15 +97,19 @@ function createTerminalNotifications({ appearance, openTerminal, openWindow }) {
       return true;
     },
     // An agent handed her a browser page (browser_profiles handoff). Returns what takes the pop-up away.
-    handoff(win, text) {
+    // `id`: the terminal whose agent it is, when she isn't there; the button goes to it.
+    handoff(win, text, id) {
       if (closing) return () => {};
-      const item = { key: `handoff:${win.id}:${++handoffs}`, win, label: text, kind: 'handoff', title: 'An agent waits for you in the browser', button: 'Open Work' };
+      const item = { key: `handoff:${win.id}:${++handoffs}`, win, id, label: text, kind: 'handoff', title: 'An agent waits for you in the browser', button: id ? 'Open the page' : 'Open Work' };
       alerts.set(item.key, item);
       void render();
       return () => dismiss(item);
     },
     // She answered the agent in this terminal, or looks at it: its pop-up has nothing more to say.
-    answered(windowId, id) { const item = alerts.get(windowId + ':' + id); if (item?.kind === 'permission') dismiss(item); },
+    answered(windowId, id) {
+      for (const item of waits()) if (item.win.id === windowId && item.id === id) alerts.delete(item.key);
+      if (shown && !alerts.has(shown.key) || WAITS.has(shown?.kind)) void render();
+    },
     closeTerminal(windowId, id) { const item = alerts.get(windowId + ':' + id); if (item) dismiss(item); },
     closeWindow(id) {
       for (const [key, item] of alerts) if (item.win.id === id) alerts.delete(key);

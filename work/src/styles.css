@@ -92,9 +92,6 @@ body.resizing webview, body.resizing iframe { pointer-events: none; }
 .phead-spacer { flex: 1; min-width: 8px; align-self: stretch; }
 .ptabs { display: flex; align-items: center; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .ptabs::-webkit-scrollbar { display: none; }
-.browser-sets { display: inline-flex; align-items: center; gap: 4px; flex: none; height: 24px; padding: 0 7px; border: 1px solid var(--line); border-radius: 7px; background: none; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
-.browser-sets[hidden] { display: none; }
-.browser-sets:hover { background: var(--hover); color: var(--fg); }
 .browser-tabs .ptab { cursor: grab; position: relative; }
 .browser-tabs .ptab:is(.drop-before, .drop-after)::after { content: ''; position: absolute; top: 4px; bottom: 4px; width: 2px; background: var(--accent); }
 .browser-tabs .drop-before::after { left: 0; }

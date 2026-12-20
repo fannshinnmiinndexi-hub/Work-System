@@ -114,23 +114,15 @@ test('two agents in one folder: each its own tabs, at the same time', async () =
   assert.deepEqual((await tabs(two)).map(t => t.title), ['two2']);
 });
 
-test('the number in the panel lists the browsers, and picking one shows it', async () => {
-  const button = work.locator('.browser-sets');
-  await until(async () => await button.innerText() === '2', 'No button for two browsers.');
-  const before = await browser(() => window.__app.browser.active.title);
-  await button.click();
-  // Over a page the menu is a view of its own (icons.js popupMenu).
-  const menu = pick => electron.evaluate(async ({ webContents }, pick) => {
-    for (const c of webContents.getAllWebContents()) {
-      const n = await c.executeJavaScript(`(() => { const rows = [...document.querySelectorAll('.popup-menu > :not(.popup-sep)')].filter(r => r.closest('.popup-menu').getClientRects().length);
-        rows[${pick}]?.click(); return rows.length; })()`).catch(() => 0);
-      if (n) return n;
-    }
-    return 0;
-  }, pick);
-  await until(async () => await menu(-1) === 2, 'The menu does not list both.');
-  await menu(before.startsWith('one') ? 1 : 0);
-  await until(() => browser(() => window.__app.browser.active.title).then(t => t !== before), 'The other browser did not show.');
+// She had the button that listed every session's browser dropped (2026-12-20): the panel shows only the
+// browser of the session she is in.
+test('in Work the panel shows the browser of the terminal she is in, and nothing leads to another', async () => {
+  const pick = id => work.evaluate(id => { const T = window.__app.terminal; T.activate(T.byPty(id)); return window.__app.browser.active?.title; }, id);
+  assert.equal(await pick(two.id), 'two2');
+  assert.deepEqual(await browser(() => [...document.querySelectorAll('.browser-tabs .ptab-label')].map(l => l.textContent)), ['two2']);
+  assert.equal(await pick(one.id), 'one2');
+  assert.deepEqual(await browser(() => [...document.querySelectorAll('.browser-tabs .ptab-label')].map(l => l.textContent)), ['one2']);
+  assert.equal(await work.locator('.browser-sets').count(), 0);
   // The agents' own pages are as they were.
   assert.deepEqual([(await mcp(one, 'browser_inspect')).title, (await mcp(two, 'browser_inspect')).title], ['one2', 'two2']);
 });
@@ -212,6 +204,10 @@ test('she goes to another page meanwhile: nothing is clicked there, and it is to
 test('a closed terminal leaves its tabs, and the next session takes them', async () => {
   await work.evaluate(id => { const T = window.__app.terminal; T.remove(T.byPty(id)); }, two.id);
   await until(() => browser(() => [...window.__app.browser.sets.values()].some(s => s.key === '' && s.tabs.length === 1 && s.tabs[0].title === 'two3')), 'Its tab went.');
+  // Nothing else leads to it: a terminal with no browser of its own shows it.
+  const plain = await browser(async () => { const t = await window.__app.terminal.add({ focus: false }); window.__app.terminal.activate(t); return [window.__app.browser.active?.title, t.ptyId]; });
+  assert.equal(plain[0], 'two3');
+  await work.evaluate(id => { const T = window.__app.terminal; T.remove(T.byPty(id)); }, plain[1]);
   const three = await agentTerminal();
   assert.deepEqual((await tabs(three)).map(t => t.title), ['two3']);
   assert.deepEqual((await tabs(one)).map(t => t.title), ['one3', 'one4', 'hers']);
@@ -229,6 +225,10 @@ test('in Chat the panel shows the browser of the conversation on screen', async 
     const second = b.set.key, secondTabs = b.tabs.map(t => t.url);
     app.chat.current = S;
     const back = b.tabs.map(t => t.url);
+    // A side chat has no browser of its own: its agent uses the conversation's.
+    const F = app.chat.session('44444444-4444-4444-8444-444444444444');
+    F.aside = true; F.parent = S.id;
+    const aside = [b.termKey({ chatId: F.id, ptyId: 9 }), b.termKey({ chatId: S.id, ptyId: 8 })].map(k => k === S.id);
     // A Work Remote session sets this PC's tabs aside: Chat going elsewhere meanwhile leaves them alone.
     b.aside = b.set.key;
     app.chat.current = null;
@@ -241,11 +241,12 @@ test('in Chat the panel shows the browser of the conversation on screen', async 
     b.began('33333333-3333-4333-8333-333333333333');
     const made = b.sets.get('33333333-3333-4333-8333-333333333333')?.tabs.map(t => t.url);
     app.setChat(false);
-    return { first, second, start, held, same: JSON.stringify(firstTabs) === JSON.stringify(back), apart: !secondTabs.includes('about:blank#s'), made };
+    return { first, second, start, aside, held, same: JSON.stringify(firstTabs) === JSON.stringify(back), apart: !secondTabs.includes('about:blank#s'), made };
   });
   assert.equal(r.first[0], '1');
   assert.equal(r.second[0], '2');
   assert.equal(r.start, 'new');
+  assert.deepEqual(r.aside, [true, true], 'A side chat uses its conversation’s browser');
   assert.ok(r.same && r.apart && r.held, JSON.stringify(r));
   assert.ok(r.made?.includes('about:blank#start'), 'The start page’s tab goes with the conversation it makes');
 });

@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.3.12 — 2026-12-20
+
+- The browser panel shows only the browser of the session you're in, and the button that listed the others is gone. In Work Chat that's the conversation on screen, and a side chat uses its conversation's browser; in Work, the agent whose terminal tab you pick.
+- When an agent in another session needs you to sign in on a page, its browser no longer appears beside the conversation you're in. A pop-up takes you to it.
+
 ## 3.3.11 — 2026-12-20
 
 - Using the mouse or keyboard yourself no longer stops an agent that uses the computer: it pauses, and goes on once you have been away from them for 15 seconds. It then looks at the screen again before it clicks or types, so nothing lands where things have moved. **Stop** in the pop-up still stops it, until you type in its terminal. The pop-up says when it is paused.

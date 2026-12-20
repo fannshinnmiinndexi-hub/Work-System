@@ -1346,16 +1346,17 @@ function ringTerminal(record, kind, chat) {
 // only rings here), or to sign in on a page (the bar over it, and a pop-up here). By Chat's settings.
 const alertsOn = record => record.win.webContents.executeJavaScript("!!window.__app?.chat?.wants('permission')").catch(() => false);
 async function ringFor(record) { if (!record.win.isDestroyed() && await alertsOn(record)) ringTerminal(record, 'permission', false); }
-function handing(record, text) {
+function handing(record, text, id) {
   const { win } = record;
   let over = false, close = () => {};
-  const seen = () => close();
+  const seen = () => { if (!id) close(); };
   win.on('focus', seen);
-  // The window was just brought up: in front now, the bar is what she sees.
-  Promise.all([alertsOn(record), new Promise(resolve => setTimeout(resolve, 600))]).then(([on]) => {
+  // With no `id` the window was just brought up: in front now, the bar is what she sees. Else she is in
+  // another conversation or terminal, and the pop-up goes once she is in this one (browser.js meet).
+  Promise.all([alertsOn(record), new Promise(resolve => setTimeout(resolve, id ? 0 : 600))]).then(([on]) => {
     if (over || !on || win.isDestroyed()) return;
     ringTerminal(record, 'permission', false);
-    if (!lookedAt(win)) close = notifications.handoff(win, text);
+    if (id || !lookedAt(win)) close = notifications.handoff(win, text, id);
   });
   return () => { over = true; if (!win.isDestroyed()) win.removeListener('focus', seen); close(); };
 }

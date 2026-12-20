@@ -25,8 +25,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 // `fixture`: the disposable data folder of a test run, else undefined. `computer`: computer.cjs,
 // which answers the work-computer tools (`work-mcp.exe --computer`) on the same pipe.
 // `frames`, `turns`: the border around a panel an agent uses, the ring where it clicks, and when it
-// finishes or waits for her (agent-frame.cjs). `handing(record, text)`: the pop-up for a sign-in
-// handoff; returns what takes it away. `profiles`: MiniBrowser's profiles for browser_profiles (main.cjs openProfileTab), { list, open }.
+// finishes or waits for her (agent-frame.cjs). `handing(record, text, id)`: the pop-up for a sign-in
+// handoff (`id`: the terminal it leads to, if she isn't there); returns what takes it away. `profiles`: MiniBrowser's profiles for browser_profiles (main.cjs openProfileTab), { list, open }.
 function startAgentBridge({ workData, fixture, scripts, windows, terminals, servers, computer, profiles, taskWindow, reveal, blocked = () => false, frames, turns, handing = () => () => {} }) {
   const file = path.join(workData, 'bridge.json');
 
@@ -339,18 +339,22 @@ function startAgentBridge({ workData, fixture, scripts, windows, terminals, serv
         return profiles.bookmarks(profile, typeof command.query === 'string' ? command.query.slice(0, 200) : '');
       }
       // Sign-in handoff: the user sees this tab (the panel opens, Work comes to the front) with a bar
-      // saying what to do; the agent goes on in the same tab once they press Continue.
+      // saying what to do. While they are in another session, only a pop-up, which takes them there; the agent goes on in the same tab once they press Continue.
       if (op === 'handoff') {
         const target = await activeTarget(at);
         if (!target) throw new Error('There is no tab to hand over. Open one with browser_profiles first.');
         const text = typeof command.message === 'string' && command.message.trim() ? command.message.trim().slice(0, 300) : 'Sign in on this page.';
         const seconds = Math.max(10, Math.min(900, Number(command.timeout) || 300));
-        await panel(record, `return b.agentOpenPanel(${key});`);
-        reveal?.(record);
-        const answered = handing(record, text);
+        const terminal = terminals.terminalForToken(at.token)?.id;
+        const here = await panel(record, `return b.onScreen(${key});`);
+        if (here) {
+          await panel(record, `return b.agentOpenPanel(${key});`);
+          reveal?.(record);
+        }
+        const answered = handing(record, text, here ? null : terminal);
         let timer;
         const handed = () => Promise.race([
-          record.win.webContents.executeJavaScript(`window.__app.browser.agentHandoff(${key}, ${JSON.stringify(text)})`),
+          record.win.webContents.executeJavaScript(`window.__app.browser.agentHandoff(${key}, ${JSON.stringify(text)}, ${JSON.stringify(terminal ?? null)})`),
           new Promise(resolve => { timer = setTimeout(() => resolve('timeout'), seconds * 1000); }),
         ]).finally(() => clearTimeout(timer));
         let answer;

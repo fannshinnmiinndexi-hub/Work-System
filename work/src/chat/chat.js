@@ -4018,7 +4018,6 @@ export class ChatView {
     }
     if (F.term && this.app.terminal.owns(F.term)) this.app.terminal.remove(F.term);
     F.term = null; F.queue = []; F.prompt = null; F.working = false;
-    this.app.browser.ended(F.id, F.parent);
     if (P) {
       const at = P.asides.indexOf(F);
       P.asides = P.asides.filter((x) => x !== F);

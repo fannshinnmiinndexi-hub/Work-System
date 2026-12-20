@@ -7,9 +7,10 @@ const chatCovers = () => document.body.classList.contains('chat-on') && !documen
 
 // Each session has its own browser (her ask, 2026-12-20: "each session has its own browser and they can
 // run in parallel"): a set of tabs, by its key. A Chat conversation's is its ID (NEW on the start page,
-// until a message makes it one), a terminal's agent's 'term:' and its terminal. The panel shows one set:
-// the conversation's on screen in Chat; in Work the last one shown, or the agent's whose terminal tab she
-// picks; the button with the number shows any. FREE holds tabs of no session (opened in Work, or left by
+// until a message makes it one), a terminal's agent's 'term:' and its terminal. The panel shows one set,
+// and nothing there leads to another session's (she had the button that did dropped, 2026-12-20): the
+// conversation's on screen in Chat; in Work the agent's whose terminal tab she picks, else the last one
+// shown. A side chat has none of its own (her ask): it uses its conversation's. FREE holds tabs of no session (opened in Work, or left by
 // a closed terminal), and the first session that uses or shows a browser takes them.
 // In a set, `active` is the tab that shows, and `agent` the one its agent works in until it has finished
 // its reply: she can look at another tab meanwhile.
@@ -24,10 +25,8 @@ export class BrowserPanel {
     this.aside = null; // the shown set's key while a Work Remote session has its tabs set aside (remote/workspace.js)
     this.handoffs = new Map(); // a session's key -> its sign-in bar (agentHandoff)
     this.nativeTabs = new Map();
-    this.setsBtn = h('button.browser-sets', { type: 'button', hidden: true, title: 'Browsers of this window’s sessions', 'aria-label': 'Browsers of this window’s sessions', onclick: () => this.setsMenu() });
     this.tabStrip = h('div.ptabs.browser-tabs', { role: 'tablist', 'aria-label': 'Browser tabs' });
     this.headerEl = h('div.phead', null,
-      this.setsBtn,
       this.tabStrip,
       iconButton('plus', 'New tab', () => this.newTab(), { cls: 'add-btn' }),
       h('div.phead-spacer'),
@@ -159,9 +158,18 @@ export class BrowserPanel {
   follow() {
     if (this.mirroring || this.aside !== null || this.app.phoneUI) return;
     const key = this.app.chatOn ? this.app.chat?.browserKey() : this.termKey(this.app.terminal?.active);
-    if (key && (this.app.chatOn || this.sets.get(key)?.tabs.length)) this.show(this.setFor(key));
+    if (key && this.app.chatOn) this.show(this.setFor(key));
+    // A terminal with no browser of its own shows the tabs of no session: nothing else leads to them.
+    else if (key) { const set = [this.sets.get(key), this.sets.get(FREE)].find((s) => s?.tabs.length); if (set) this.show(set); }
+    const asks = this.handoffs.get(this.set.key);
+    if (asks && !asks.seen) this.meet(asks);
   }
-  termKey(t) { return t ? t.chatId || (t.ptyId ? 'term:' + t.ptyId : null) : null; }
+  termKey(t) {
+    if (!t) return null;
+    if (!t.chatId) return t.ptyId ? 'term:' + t.ptyId : null;
+    const S = this.app.chat?.sessions.get(t.chatId);
+    return S?.aside && S.parent ? S.parent : t.chatId;
+  }
   // The start page's browser goes with the conversation its first message makes.
   began(id) {
     const set = this.sets.get(NEW);
@@ -193,22 +201,6 @@ export class BrowserPanel {
     this.syncNav();
     this.placeNative();
     this.tellMain();
-  }
-
-  // The button with the number, once several sessions here have a browser: each one, by its name.
-  shownSets() { return [...this.sets.values()].filter((s) => s === this.set || s.tabs.length); }
-  nameOf(set) {
-    if (set.key === FREE) return 'No session';
-    if (set.key === NEW) return 'New conversation';
-    if (set.key.startsWith('term:')) {
-      const t = this.app.terminal.byPty(Number(set.key.slice(5))), n = this.app.terminal.terms.indexOf(t);
-      return t?.title ? t.title + (n > 0 ? ` (terminal ${n + 1})` : '') : 'A terminal’s agent';
-    }
-    const S = this.app.chat?.sessions.get(set.key);
-    return S ? this.app.chat.titleOf(S) : 'A conversation';
-  }
-  setsMenu() {
-    popupMenu(this.setsBtn, this.shownSets().map((s) => ({ label: this.nameOf(s), icon: s === this.set ? 'check' : 'globe', action: () => this.show(s) })));
   }
 
   // Native views sit above the HTML. Menus get a view of their own.
@@ -271,27 +263,41 @@ export class BrowserPanel {
   agentSelect(key, index) { const set = this.setFor(key), t = set.tabs[index]; if (!t) return null; this.forAgent(set, t); return this.agentTabs(key); }
   // Sign-in handoff (browser_profiles handoff): a bar over the page says what the agent needs; the
   // user signs in, then Continue gives the tab back to the agent (Cancel says they won't).
-  // Its browser shows for that, also beside another conversation, and then what showed before comes back.
-  agentHandoff(key, text) {
+  // It shows only where she is in that session (`onScreen`); from elsewhere its pop-up, or she herself,
+  // goes there, and then the panel opens with it (follow, meet).
+  agentHandoff(key, text, ptyId) {
     this.agentHandoffEnd(key);
-    const before = this.set, set = this.setFor(key);
+    const set = this.setFor(key);
     if (set.agent && set.active !== set.agent) this.activate(set.agent);
     return new Promise((resolve) => {
       const end = (answer) => {
         bar.remove();
         this.handoffs.delete(key);
         resolve(answer);
-        if (this.set.key !== key || before === set) return;
-        const next = [...this.handoffs.keys()].map((k) => this.sets.get(k)).find(Boolean) || ([...this.sets.values()].includes(before) ? before : null);
-        if (next) this.show(next); else this.follow();
       };
       const bar = h('div.handoff-bar', { role: 'status' },
         h('span.handoff-text', { text: `Claude is waiting: ${text}` }),
         h('button.btn.primary', { type: 'button', onclick: () => end('continue') }, 'Continue'),
         h('button.btn', { type: 'button', onclick: () => end('cancel') }, 'Cancel'));
-      this.handoffs.set(key, { bar, end });
+      const asks = { bar, end, key, ptyId, seen: false };
+      this.handoffs.set(key, asks);
       this.stack.before(bar);
-      this.show(set);
+      if (this.onScreen(key)) { this.show(set); this.meet(asks); }
+      bar.hidden = this.set.key !== key;
+    });
+  }
+  onScreen(key) {
+    if (this.app.chatOn) return key === this.app.chat.browserKey();
+    return key === this.set.key || key === this.termKey(this.app.terminal.active);
+  }
+  // She is where an agent waits for her: the panel opens, and its pop-up has nothing more to say. After
+  // the conversation or terminal she goes to has been laid out.
+  meet(asks) {
+    asks.seen = true;
+    setTimeout(() => {
+      if (this.handoffs.get(asks.key) !== asks) return;
+      this.app.showPanel('browser', { focusBrowserAddress: false });
+      if (asks.ptyId) window.cw.pty.answered(asks.ptyId, false);
     });
   }
   agentHandoffEnd(key) { this.handoffs.get(key)?.end('timeout'); }
@@ -782,9 +788,6 @@ export class BrowserPanel {
   }
 
   renderTabs() {
-    const several = this.mirroring ? 0 : this.shownSets().length;
-    this.setsBtn.hidden = several < 2;
-    this.setsBtn.replaceChildren(icon('globe', 14), String(several));
     this.tabStrip.replaceChildren(...this.tabs.map((t) => {
       const fav = t.loading ? h('span.fav.spin', null, icon('loader', 14)) : t.favicon ? h('img.fav', { src: t.favicon, draggable: 'false', onerror: (e) => e.target.replaceWith(icon('globe', 14)) }) : h('span.fav', null, icon('globe', 14));
       const el = h('div.ptab' + (t === this.active ? '.active' : ''), { title: t.title, role: 'tab', tabindex: '0', draggable: 'true', 'data-tab-id': t.id, 'aria-selected': String(t === this.active) }, fav, h('span.ptab-label', { text: t.title || t.url }));
