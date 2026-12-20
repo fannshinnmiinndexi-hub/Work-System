@@ -747,6 +747,7 @@ function renderExtras(state) {
   $('app-menu').hidden = state.overlay !== 'menu';
   $('menu-toggle').setAttribute('aria-expanded', String(state.overlay === 'menu'));
   $('bookmark-bar-toggle').checked = state.bookmarkBar;
+  $('agent-use-toggle').checked = state.agentUse;
   $('menu-zoom').textContent = state.zoomPercent + '%';
   $('password-fill-toggle').hidden = !state.passwordOffer.length && !state.formOffer?.length;
   $('address').setAttribute('aria-expanded', String(state.overlay === 'suggestions'));
@@ -848,6 +849,7 @@ $('bookmark-edit-form').addEventListener('submit', async event => {
 });
 $('menu-toggle').addEventListener('click', () => window.miniBrowser.ui('menu'));
 $('bookmark-bar-toggle').addEventListener('change', () => window.miniBrowser.ui('bookmark-bar', $('bookmark-bar-toggle').checked));
+$('agent-use-toggle').addEventListener('change', () => window.miniBrowser.ui('agent-use', $('agent-use-toggle').checked));
 document.querySelectorAll('[data-ui]').forEach(node => node.addEventListener('click', async () => {
   const action = node.dataset.ui;
   if (action === 'new' || action === 'reopen') { await window.miniBrowser.ui('close'); window.miniBrowser.tab(action === 'new' ? 'new' : 'reopen'); }

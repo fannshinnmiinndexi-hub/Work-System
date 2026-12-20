@@ -50,6 +50,7 @@ function frameWindow(kind, bounds, view, parent) {
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
   });
   win.setIgnoreMouseEvents(true);
+  win.agentFrame = true; // not a pop-up of the window it sits on
   win.webContents.on('will-navigate', event => event.preventDefault());
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   if (!parent) { win.setAlwaysOnTop(true, 'floating'); win.setContentProtection(true); }

@@ -26,6 +26,8 @@ const chatProfile = require('./chat-profile.cjs');
 const { pasteImages } = require('./paste-images.cjs');
 const { startDevServers } = require('./servers.cjs');
 const { startAgentBridge } = require('./agent-bridge.cjs');
+const { createMiniAgent } = require('./mini-agent.cjs');
+const { followDownload } = require('./agent-downloads.cjs');
 const { createAgentFrames, createTurns } = require('./agent-frame.cjs');
 const { startAgents } = require('./agents.cjs');
 const { createComputer } = require('./computer.cjs');
@@ -312,21 +314,11 @@ function watchDownloads(s) {
   s.on('will-download', (_event, item, contents) => {
     const record = contents && [...windows.values()].find(r => r.browserPages?.has(contents.id) || r.nativeTabs?.has(contents.id));
     if (!record) return;
-    // Registered after the handler that chooses where it goes (saveDownload, MiniBrowser's downloads.cjs),
-    // so the path is known from the start. One with no path yet waits on someone (a dialog).
-    const entry = { key: browserOf(record, contents.id), name: item.getFilename(), url: item.getURL(), state: 'progressing', path: '', received: 0, total: item.getTotalBytes(), started: new Date().toISOString() };
-    const update = () => {
-      entry.received = item.getReceivedBytes(); entry.total = item.getTotalBytes(); entry.path = item.getSavePath() || entry.path;
-      if (entry.path) entry.name = path.basename(entry.path);
-      if (entry.state === 'progressing' && !entry.path) entry.waitingForUser = 'save dialog'; else delete entry.waitingForUser;
-    };
-    update();
+    const entry = followDownload(item, { key: browserOf(record, contents.id) });
     (record.agentDownloads ||= []).push(entry);
     if (record.agentDownloads.length > 50) record.agentDownloads.shift();
     const counts = record.downloadCounts ||= new Map(); // for each session's browser
     counts.set(entry.key, (counts.get(entry.key) || 0) + 1);
-    item.on('updated', (_e, state) => { entry.state = state; update(); });
-    item.once('done', (_e, state) => { entry.state = state; update(); if (state !== 'completed') entry.path = ''; });
   });
 }
 // A download from Work's own tabs is saved without a dialog (her ask, 2026-12-12: "every download
@@ -1259,8 +1251,9 @@ handleWork('state:set', (e, patch) => {
     remoteIcons.get(record)?.menu(); // its tray menu names the folder
   }
   // Computer use changes only through computer:set, which also ends its approvals.
-  // So do work_session's switch and its list of conversations (agent-sessions.cjs).
-  const { theme, palette, computerUse, agentSessionsOutside, agentSessions: _started, ...rest } = patch || {};
+  // So do work_session's switch and its list of conversations (agent-sessions.cjs), and MiniBrowser's
+  // switch for agents, which only MiniBrowser's own menu sets (mini-agent.cjs).
+  const { theme, palette, computerUse, agentSessionsOutside, agentSessions: _started, agentMiniBrowser: _mini, ...rest } = patch || {};
   if (theme) setAppearance({ theme });
   return state.write(rest);
 });
@@ -1686,7 +1679,10 @@ handleWork('computer:clear-log', () => computer.clearLog());
 const agentSessions = remoteOnly ? null : createAgentSessions({ state, chatIn: (folder) => phoneUnit(folder), openChat: openChatOn, find: (id) => chats.find(id) });
 handleWork('sessions:outside', (e) => (e[delegated] || !agentSessions ? null : agentSessions.outside()));
 handleWork('sessions:set-outside', (e, on) => { if (e[delegated] || !agentSessions) throw new Error('Only on this PC.'); return agentSessions.setOutside(on === true); });
-const bridge = startAgentBridge({ workData, fixture: isolated ? workData : undefined, scripts: SCRIPTS, windows, terminals, servers,
+// Claude Code outside Work uses MiniBrowser, once she lets it in MiniBrowser's … menu.
+const miniAgent = remoteOnly ? null : createMiniAgent({ mini: () => nativeMini, state, frames: agentFrames,
+  idle: (process.env.MINI_BROWSER_TEST === '1' && Number(process.env.MINI_AGENT_IDLE)) || undefined });
+const bridge = startAgentBridge({ miniAgent, workData, fixture: isolated ? workData : undefined, scripts: SCRIPTS, windows, terminals, servers,
   computer, frames: agentFrames, turns: agentTurns, handing, profiles: { list: () => miniProfiles().profileList(), open: openProfileTab, bookmarks: (p, q) => miniProfiles().profileBookmarks(p, q) },
   taskWindow: () => tasks, sessions: agentSessions, reveal: (record) => { if (record.win.isMinimized()) record.win.restore(); record.win.show(); record.win.focus(); } });
 const files = startFiles({ handleWork, isAppWindow, senderWindow, sameDir, scripts: SCRIPTS,
@@ -1754,7 +1750,10 @@ const workReady = app.whenReady().then(async () => {
   if (initialLaunch) openFromLaunch(initialLaunch.argv, initialLaunch.cwd, initialLaunch);
   remote.startNetwork();
   // A Work running on separate test data leaves the agents' settings alone.
-  if (app.isPackaged && !isolated && !remoteOnly) agents.registerAgents().catch(console.error);
+  if (app.isPackaged && !isolated && !remoteOnly) {
+    agents.registerAgents().catch(console.error);
+    if (miniAgent.on()) agents.registerMini().catch(console.error);
+  }
 });
 workReady.catch(error => {
   if (initialLaunch) {
@@ -1789,6 +1788,8 @@ return {
   // Schemes Work needs registered as privileged; the host makes Electron's one call for them all.
   schemes: [PREVIEW_PRIVILEGES],
   attachMini: controller => { nativeMini = controller; },
+  // MiniBrowser's "Let Claude use MiniBrowser": turning it on also gives Claude Code the tools (agents.cjs).
+  agents: { on: () => !!miniAgent?.on(), set: value => { if (miniAgent?.set(value) && app.isPackaged && !isolated) agents.registerMini().catch(console.error); } },
   // `minibrowser` / `mini-` in a terminal: that terminal closes once MiniBrowser shows, as for `work`.
   closeLauncherTerminal: (pid, win) => closeLauncherTerminal(pid, win),
   attachDreaming: controller => { dreaming = controller; },

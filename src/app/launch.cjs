@@ -19,6 +19,10 @@ function terminalPid(argv) {
   return Number.isSafeInteger(value) && value > 0 ? value : 0;
 }
 
+// `--agent`: work-mcp.exe --minibrowser started MiniBrowser for an agent. No window of hers opens; the
+// agent's own does, with its first page.
+const forAgent = argv => Array.isArray(argv) && argv.at(-1) === '--agent';
+
 // Only the explicitly registered invoker can supply a URL. Work folder
 // arguments and terminal-launch flags are a separate path.
 function launchWebUrl(argv) {
@@ -42,6 +46,7 @@ function routeLaunch(data, mini, work, dreaming) {
     const argv = Array.isArray(data.argv) ? data.argv.filter(arg => typeof arg === 'string') : [];
     return dreaming.open({ argv, terminal: terminalPid(argv) });
   }
+  if (data?.mode === 'mini' && forAgent(data.argv)) return;
   const url = data?.mode === 'mini' ? launchWebUrl(data.argv) : undefined;
   if (url) return mini.open({ defaultSize: true, url });
   const file = data?.mode === 'mini' ? launchFile(data.argv) : undefined;
@@ -51,4 +56,4 @@ function routeLaunch(data, mini, work, dreaming) {
   return mini.open(terminal ? { defaultSize: true, terminal } : { defaultSize: true });
 }
 
-module.exports = { launchMode, launchFile, launchWebUrl, routeLaunch, terminalPid };
+module.exports = { launchMode, launchFile, launchWebUrl, routeLaunch, terminalPid, forAgent };

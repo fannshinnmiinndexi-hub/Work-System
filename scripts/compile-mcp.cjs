@@ -17,8 +17,14 @@ function compileLauncher(output, source = 'minibrowser.cs') {
 module.exports = function compileMcp(output) {
   const compiler = path.join(process.env.WINDIR || 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
   if (!fs.existsSync(compiler)) throw new Error('The Windows .NET Framework 4.x C# compiler is missing: ' + compiler);
-  execFileSync(compiler, ['/nologo', '/target:exe', '/platform:x64', '/optimize+', '/unsafe', '/reference:System.Web.Extensions.dll',
-    '/out:' + output, path.resolve(__dirname, '..', 'mcp', 'work-mcp.cs')], { stdio: 'inherit', windowsHide: true });
+  // MiniBrowser's tools, carried in the relay: a session lists them before MiniBrowser runs.
+  const { MINI_TOOLS, MINI_INSTRUCTIONS } = require('../work/electron/mcp.cjs');
+  const tools = output + '.minibrowser.json';
+  fs.writeFileSync(tools, JSON.stringify({ instructions: MINI_INSTRUCTIONS, tools: MINI_TOOLS }));
+  try {
+    execFileSync(compiler, ['/nologo', '/target:exe', '/platform:x64', '/optimize+', '/unsafe', '/reference:System.Web.Extensions.dll',
+      '/resource:' + tools + ',minibrowser.json', '/out:' + output, path.resolve(__dirname, '..', 'mcp', 'work-mcp.cs')], { stdio: 'inherit', windowsHide: true });
+  } finally { fs.unlinkSync(tools); }
 };
 
 // work-desktop.exe, the computer-use helper (mcp/work-desktop.cs). UI Automation's assemblies come

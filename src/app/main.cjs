@@ -3,7 +3,7 @@
 const { app, dialog } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
-const { launchMode, launchFile, launchWebUrl, routeLaunch, terminalPid } = require('./launch.cjs');
+const { launchMode, launchFile, launchWebUrl, routeLaunch, terminalPid, forAgent } = require('./launch.cjs');
 
 function hasConsole() {
   try { fs.closeSync(fs.openSync('\\\\.\\CONOUT$', 'r+')); return true; } catch { return false; }
@@ -112,7 +112,7 @@ function start() {
     hosted: true, workExecutable, initialLaunch: mode === 'work' ? launch : undefined,
     workData: testing && !process.env.WORK_USER_DATA ? path.join(dataDirectory, 'work') : undefined,
   });
-  const mini = require('../runtime.cjs').startMiniBrowser({ dataDirectory, testing, installed, work, openInitialWindow: mode === 'mini',
+  const mini = require('../runtime.cjs').startMiniBrowser({ dataDirectory, testing, installed, work, openInitialWindow: mode === 'mini' && !forAgent(process.argv),
     initialUrl: url, initialFile: file, initialTerminal: mode === 'mini' && !url && !file ? terminalPid(process.argv) : 0 });
   // Dreaming, the memory app: its own window in this host. Its data: the test folder's, or
   // DREAMING_USER_DATA, or %APPDATA%\Dreaming when installed, or .dreaming-app beside a copy.

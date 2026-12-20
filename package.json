@@ -1,7 +1,7 @@
 {
   "name": "work-suite",
   "productName": "Work",
-  "version": "3.3.14",
+  "version": "3.3.15",
   "description": "Work System: Work, MiniBrowser and Dreaming for Windows",
   "private": true,
   "main": "src/app/main.cjs",
@@ -11,7 +11,7 @@
     "test:remote": "npm run build:renderer && node --test --test-concurrency=1 test/work-remote-app.test.cjs test/work-remote-chat.test.cjs test/work-remote-control.test.cjs test/work-remote-talk.test.cjs test/work-remote-lite.test.cjs",
     "test:chat": "npm run build:renderer && node --test --test-concurrency=1 test/work-chat-settings.test.cjs test/work-chat-list.test.cjs test/work-chat-fade.test.cjs test/work-chat-panels.test.cjs test/work-chat-folders.test.cjs test/work-chat-find-id.test.cjs test/work-chat-start.test.cjs test/work-chat-tray.test.cjs test/work-chat-phone.test.cjs test/work-chat-paths.test.cjs test/work-chat-manager.test.cjs test/work-chat-reply.test.cjs test/work-sign-in.test.cjs test/work-chat-images.test.cjs test/work-tasks.test.cjs test/work-agent-sessions.test.cjs",
     "test:work": "node test/work-takeover.test.cjs",
-    "test:agent-tools": "node test/work-agent-tools.test.cjs && npm run build:renderer && node --test --test-concurrency=1 test/work-session-browsers.test.cjs test/work-agent-upload.test.cjs",
+    "test:agent-tools": "node test/work-agent-tools.test.cjs && npm run build:renderer && node --test --test-concurrency=1 test/work-session-browsers.test.cjs test/work-agent-upload.test.cjs test/mini-agent-app.test.cjs test/mini-agent-start.test.cjs",
     "test:computer": "npm run build:renderer && node --test --test-concurrency=1 test/computer-helper.test.cjs test/work-computer.test.cjs test/work-agent-frame.test.cjs",
     "test:computer-input": "npm run build:renderer && node --test --test-concurrency=1 test/computer-input.test.cjs test/work-computer-input.test.cjs",
     "test:installed-work": "node test/installed-work.test.cjs",

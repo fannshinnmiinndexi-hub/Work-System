@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.3.15 — 2026-12-21
+
+- Claude Code outside Work, in the Claude app for one, can use MiniBrowser with your sign-ins. Turn it on in MiniBrowser: **… › Let Claude use MiniBrowser** (off until you do). Each session works in MiniBrowser windows of its own, with Work's blue border around the page, and never sees the tabs you opened. It waits while you use its page, turns amber when you need to sign in, and starts MiniBrowser if it isn't running.
+
 ## 3.3.14 — 2026-12-20
 
 - Agents can start Work Chat sessions, go on in them and read their replies (`work_session`, one of Work's built-in agent tools, so every mode that has them has it). The sessions show in Work Chat's sidebar like any other. With **Agent tools… › Sessions from outside Work** on, Claude Code in the Claude app can do it too, by voice for one. Agents reach only the sessions started this way, and can't start one in Bypass.

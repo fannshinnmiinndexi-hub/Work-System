@@ -88,7 +88,7 @@ class BrowserTabs {
   }
   layout({ width, height, top, hidden }) {
     const views = this.window.contentView.children.filter(view => !view.browserChrome);
-    const localTabs = this.items.filter(tab => !tab.workDock);
+    const localTabs = this.items.filter(tab => !tab.workDock && !tab.lent); // `lent`: to a window that can paint it
     if (localTabs.some((tab, index) => views[index] !== tab.view)) for (const tab of localTabs) this.window.contentView.addChildView(tab.view);
     for (const tab of localTabs) {
       const bounds = { x: 0, y: top, width, height: Math.max(0, height - top) };
@@ -97,6 +97,7 @@ class BrowserTabs {
       const visible = tab.id === this.activeId && tab.mode === 'page' && !hidden;
       if (tab.view.getVisible() !== visible) tab.view.setVisible(visible);
     }
+    this.placed?.(); // the border around a page an agent uses
   }
   stop(tab = this.active) {
     if (!tab) return;
@@ -224,6 +225,7 @@ class BrowserTabs {
       const created = tab.owner.create(url, activate);
       // A tab opened for Work's tools (browser_profiles) passes that on to the tabs it opens.
       if (tab.agentOpened) created.agentOpened = true;
+      tab.agent?.opened(created); // an agent's own tab (Work's mini-agent.cjs)
       if (tab.workDock?.opened) { try { tab.workDock.opened(created); } catch (error) { console.error('Could not open the tab in Work:', error.message); } }
       return created;
     };
@@ -247,6 +249,8 @@ class BrowserTabs {
       tab.owner.favicon(tab, urls);
     });
     listen('audio-state-changed', () => tab.owner.changed());
+    // An agent's click: its link opens as a tab, without coming forward.
+    const byAgent = () => (tab.workDock || tab.agent) && content.workAgentInput;
     const openWindow = ({ url, disposition, features = '' }, source = content) => {
       if (!live()) return { action: 'deny' };
       if (!recentlyActivated(tab)) { notice('Pop-up blocked.'); return { action: 'deny' }; }
@@ -255,7 +259,7 @@ class BrowserTabs {
         else notice('Only http and https websites can be opened.');
         return { action: 'deny' };
       }
-      if (!(tab.workDock && content.workAgentInput) &&
+      if (!byAgent() &&
           (disposition === 'new-window' || /(?:^|,)\s*(?:width|height)\s*(?:=|,|$)/i.test(features))) {
         const size = (key, fallback, minimum, maximum) => {
           const value = features.split(',').map(part => part.split('=').map(value => value.trim()))
@@ -272,7 +276,7 @@ class BrowserTabs {
             sandbox: true, webSecurity: true, allowRunningInsecureContent: false, devTools: true }
         } };
       }
-      openTab(url, disposition !== 'background-tab' && !(tab.workDock && content.workAgentInput));
+      openTab(url, disposition !== 'background-tab' && !byAgent());
       return { action: 'deny' };
     };
     const blockedNavigation = (page, event) => {

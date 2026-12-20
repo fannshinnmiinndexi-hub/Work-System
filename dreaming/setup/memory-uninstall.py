@@ -34,7 +34,8 @@ def remove_hooks(path, owned):
 
 # Work's agent tools and where Work keeps the receipts of the registrations it made
 # (work/electron/agents.cjs).
-AGENT_TOOLS = (("work-browser", "mcpAgentReceipts"), ("work-computer", "mcpComputerAgentReceipts"))
+AGENT_TOOLS = (("work-browser", "mcpAgentReceipts"), ("work-computer", "mcpComputerAgentReceipts"),
+               ("minibrowser", "mcpMiniBrowserAgentReceipts"))
 
 
 def remove_browser_tools():

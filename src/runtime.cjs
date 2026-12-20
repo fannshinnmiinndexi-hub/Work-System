@@ -244,6 +244,7 @@ async function createWindow(id, origin, point, empty = false, bounds = windowBou
   const controller = await createBrowserWindow({ profileId: id, bookmarks: bookmarksFor(id), profiles,
     data: dataFor(id), passwords: passwordsFor(id), forms: formsFor(id), quit: exitMini,
     browsingSession: browsingSessionFor(id), hidden, dataDirectory, bounds, empty, background,
+    agentUse: () => !!workHost.agents?.on(),
     canOpenInWork: typeof moveToWork === 'function', pageDark: isDark, togglePageDark: () => workHost.theme.set({ theme: isDark() ? 'light' : 'dark' }),
     appearance: () => workHost.theme.get(),
     isBusy: () => busy.profiles, openProfiles, publishAll, access, icons, downloads, openApp, pickLocalFiles,
@@ -299,12 +300,17 @@ function caller(event) {
   }
   return item;
 }
+// Her own use of a page from the bars: an agent there waits (Work's user-pause.cjs).
+const USES = { navigate: true, tab: true, action: ['back', 'forward', 'reload', 'retry', 'home'] };
 function handle(channel, callback) {
   ipcMain.handle(`browser:${channel}`, async (event, ...args) => {
     const source = caller(event);
     try { return await callback(source, ...args); }
     catch (error) { return { ok: false, error: error.message }; }
-    finally { for (const controller of windows.values()) controller.flush(); }
+    finally {
+      if (USES[channel] === true || USES[channel]?.includes(args[0])) { const page = source.tabs.active?.content; if (page) page.workUserAt = Date.now(); }
+      for (const controller of windows.values()) controller.flush();
+    }
   });
 }
 handle('state', (item) => { item.flush(); return item.state; });
@@ -340,6 +346,7 @@ handle('tab-drag-start', drag.start);
 handle('tab-drag-end', drag.finish);
 handle('drop-files', (item, paths) => openLocalFiles(item, paths));
 handle('ui', async (item, command, value) => {
+  if (command === 'agent-use') { workHost.agents?.set(value === true); publishAll(); return { ok: true }; }
   if (command === 'open-file') { item.ui('close'); await pickLocalFiles(item); return { ok: true }; }
   if (command !== 'default-browser') return item.ui(command, value);
   item.ui('close');
@@ -443,6 +450,25 @@ async function openProfileTab(wanted, url) {
   tab.agentOpened = true;
   return { tab, profile: { id: profile.id, name: profile.name } };
 }
+// A tab for an agent outside Work (Work's mini-agent.cjs): empty, in a window of the agent's own, which shows
+// without taking the focus. `own`: the tab lists (BrowserTabs) of the windows it has.
+async function openAgentTab(wanted, own) {
+  await ready;
+  if (busy.profiles) throw new Error('MiniBrowser is changing profiles. Try again in a moment.');
+  const profile = findProfile(wanted);
+  let item = openWindows().find(other => other.profileId === profile.id && own.includes(other.tabs));
+  if (!item) {
+    const { x, y, width, height } = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+    const size = { width: Math.min(1120, width - 48), height: Math.min(820, height - 48) };
+    item = await createWindow(profile.id, undefined, undefined, true, { ...size, x: x + width - size.width - 24, y: y + height - size.height - 24 }, true);
+    await item.ready;
+    if (item.window.isDestroyed()) throw new Error('MiniBrowser\'s window closed. Try again.');
+    if (!hidden) item.window.showInactive();
+  }
+  const tab = item.tabs.create(null, false);
+  tab.agentOpened = true;
+  return { tab, profile: { id: profile.id, name: profile.name } };
+}
 // A tab opened for Work that comes back from it (its Work window closed) to a window she doesn't
 // see is closed: nothing here would show it.
 function returnedFromWork(tab) {
@@ -535,7 +561,7 @@ app.on('window-all-closed', () => {});
 app.on('will-quit', () => { tray?.destroy(); try { profiles.dispose(); } catch (error) { console.error('Recovery cleanup:', error.message); } });
 function quitIfIdle() { if (!quitting && !tray && !openWindows().length && !workHost.hasWindows()) app.quit(); }
 const controller = { open: options => ready.then(() => openWindow(options)), pickTab, hasWindows: visibleOnly => !!openWindows(visibleOnly).length, quitIfIdle,
-  profileList, openProfileTab, profileBookmarks, returnedFromWork };
+  profileList, openProfileTab, openAgentTab, profileBookmarks, returnedFromWork };
 workHost.attachMini(controller);
 return controller;
 }

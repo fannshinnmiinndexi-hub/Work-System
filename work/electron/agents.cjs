@@ -18,6 +18,9 @@ const SERVERS = {
   browser: { mcp: 'work-browser', args: [], label: 'Browser tools', stateKey: 'mcpAgents', receiptKey: 'mcpAgentReceipts' },
   computer: { mcp: 'work-computer', args: ['--computer'], label: 'Computer tools', stateKey: 'mcpComputerAgents', receiptKey: 'mcpComputerAgentReceipts' },
 };
+// MiniBrowser's tools, for Claude Code alone, once she turns them on in MiniBrowser (mini-agent.cjs).
+const MINI = { mcp: 'minibrowser', args: ['--minibrowser'], label: 'MiniBrowser tools', stateKey: 'mcpMiniBrowserAgents', receiptKey: 'mcpMiniBrowserAgentReceipts' };
+const serverNamed = server => server === 'minibrowser' ? MINI : SERVERS[server];
 
 // `isolated`: a Work on disposable test data, which leaves the agents' settings alone.
 // `trusted(event)` throws unless the request comes from Work's own page.
@@ -27,7 +30,7 @@ function startAgents({ workExecutable, isolated, state, windows, trusted, handle
   const helper = path.join(path.dirname(workExecutable), 'work-mcp.exe');
   const MCP_AGENTS = { claude: 'Claude Code', codex: 'Codex', grok: 'Grok' };
   function agentArgs(name, action, server) {
-    const { mcp, args: extra } = SERVERS[server];
+    const { mcp, args: extra } = serverNamed(server);
     const args = ['mcp', action];
     if (name !== 'codex') args.push('-s', 'user');
     args.push(mcp);
@@ -36,7 +39,7 @@ function startAgents({ workExecutable, isolated, state, windows, trusted, handle
   }
 
   // How each CLI shows what it has: the helper's path in it means the tools are there.
-  const check = (name, server) => name === 'grok' ? ['mcp', 'list'] : ['mcp', 'get', SERVERS[server].mcp];
+  const check = (name, server) => name === 'grok' ? ['mcp', 'list'] : ['mcp', 'get', serverNamed(server).mcp];
 
   // `output`: resolve with what it printed (null if it failed), not with whether it worked.
   function runAgent(file, args, output = false) {
@@ -56,7 +59,7 @@ function startAgents({ workExecutable, isolated, state, windows, trusted, handle
   // Fingerprint the registration the CLI reports after Work writes it. A later
   // edit changes the fingerprint and leaves ownership with the user.
   async function fingerprint(name, cli, server) {
-    const { mcp } = SERVERS[server];
+    const { mcp } = serverNamed(server);
     let output = await runAgent(cli, check(name, server), true);
     if (typeof output !== 'string') return null;
     output = output.replace(/\r\n/g, '\n').trim();
@@ -67,7 +70,7 @@ function startAgents({ workExecutable, isolated, state, windows, trusted, handle
 
   let agentQueue = Promise.resolve();
   function setAgent(name, cli, action, automatic = false, server = 'browser') {
-    const { stateKey, receiptKey } = SERVERS[server];
+    const { stateKey, receiptKey } = serverNamed(server);
     const job = agentQueue.then(async () => {
       if (isolated || !cli || (action === 'add' && !fs.existsSync(helper))) return false;
       const current = state.read()[stateKey]?.[name];
@@ -120,7 +123,8 @@ function startAgents({ workExecutable, isolated, state, windows, trusted, handle
     if (!Object.hasOwn(MCP_AGENTS, name) || (action !== 'add' && action !== 'remove') || !Object.hasOwn(SERVERS, server)) return false;
     return setAgent(name, whichSync(name), action, false, server);
   });
-  return { registerAgents };
+  const registerMini = () => setAgent('claude', whichSync('claude'), 'add', true, 'minibrowser');
+  return { registerAgents, registerMini };
 }
 
 module.exports = { startAgents, SERVERS };

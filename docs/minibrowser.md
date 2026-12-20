@@ -14,3 +14,14 @@ MiniBrowser is a floating browser. Pin it above other windows, resize it from an
 The Work button on a tab (**Open in Work**) moves it without refreshing it. The same button (**Recover**) or **Release MiniBrowser** in Work moves it back. Work can hold more than one moved tab, and opening other MiniBrowser tabs leaves those pages live. **F12** opens developer tools with the identity of the app showing the page.
 
 Closing the last MiniBrowser window hides it to the tray. Double-click the tray icon or open the Start entry to bring it back. **Exit** closes MiniBrowser’s windows and tray, not Work’s. If only Work was opened, closing its last window exits the host.
+
+## Let Claude use MiniBrowser
+
+Claude Code outside Work, such as in the Claude app, can open and use web pages in MiniBrowser. Choose **… → Let Claude use MiniBrowser**; it is off until you do. That also adds the tools to Claude Code as `minibrowser`; sessions that are already open need a restart to see them.
+
+- Each session has MiniBrowser windows of its own, one for each profile it uses. It can't see or use the tabs you opened.
+- It has your profile's sign-ins, so it can act in your accounts. Claude is told to ask before it sends, posts, buys or deletes, but nothing in MiniBrowser enforces that. While the switch is on, any program running under your Windows account could use the same tools.
+- A blue border shows the page it is working on, and leaves about 30 seconds after its last action. Use the page yourself and it waits until you have been away for 15 seconds. Amber means it needs you to sign in. It never fills in passwords.
+- MiniBrowser starts by itself when Claude needs it. When a session ends, its pages stay open for you.
+
+To add the tools by hand: `claude mcp add -s user minibrowser -- "<install>\work-mcp.exe" --minibrowser`.

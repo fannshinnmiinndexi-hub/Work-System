@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/fannshinnmiinndexi-hub/Work-System/releases/latest"><img alt="版本 3.3.14" src="https://img.shields.io/badge/version-3.3.14-d97757?style=flat-square"></a>
+  <a href="https://github.com/fannshinnmiinndexi-hub/Work-System/releases/latest"><img alt="版本 3.3.15" src="https://img.shields.io/badge/version-3.3.15-d97757?style=flat-square"></a>
   <img alt="Windows 64 位" src="https://img.shields.io/badge/Windows-x64-3b82c4?style=flat-square">
   <img alt="Android 8 或更新" src="https://img.shields.io/badge/Android-8%2B-3a9f6b?style=flat-square">
   <a href="https://claude.com/claude-code"><img alt="用 Claude Code 构建" src="https://img.shields.io/badge/built%20with-Claude%20Code-d97757?style=flat-square"></a>
@@ -79,7 +79,7 @@ Work 的第二个视图，仿照 Claude 应用的样子，用来进行 Claude Co
 
 ### MiniBrowser
 
-一个悬浮浏览器，带多用户配置、PDF 阅读器和密码保存。它的标签页可以移进 Work 再移回来，不用重新加载。[详情](docs/minibrowser.md)
+一个悬浮浏览器，带多用户配置、PDF 阅读器和密码保存。它的标签页可以移进 Work 再移回来，不用重新加载。得到你的允许后，Work 之外的 Claude Code（例如 Claude 应用里的）也能在自己的窗口里用它，并带着你的登录状态。[详情](docs/minibrowser.md)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/minibrowser-dark.png">
@@ -99,9 +99,9 @@ Work 的第二个视图，仿照 Claude 应用的样子，用来进行 Claude Co
 
 从[最新版本](https://github.com/fannshinnmiinndexi-hub/Work-System/releases/latest)下载：
 
-- **Work-System-Setup-3.3.14-x64.exe**（558 MB）：Work、Work Chat、MiniBrowser 和 Dreaming，连同记忆系统及其 Python。
-- **Work-Remote-Setup-3.3.14-x64.exe**（128 MB）：只用于通过 Work Remote 控制另一台电脑的那台电脑。
-- **Work-Chat-3.3.14.apk**（6 MB）：Work Chat Android。也可以在 Work Chat › Settings › Remote 里让 Work 发到你的手机上。
+- **Work-System-Setup-3.3.15-x64.exe**（558 MB）：Work、Work Chat、MiniBrowser 和 Dreaming，连同记忆系统及其 Python。
+- **Work-Remote-Setup-3.3.15-x64.exe**（128 MB）：只用于通过 Work Remote 控制另一台电脑的那台电脑。
+- **Work-Chat-3.3.15.apk**（6 MB）：Work Chat Android。也可以在 Work Chat › Settings › Remote 里让 Work 发到你的手机上。
 
 按用户安装，不需要管理员权限。运行于 64 位 Windows；在 Windows 11 上开发和测试。Work Chat 需要已安装并登录过一次的 Claude Code。手机应用需要 Android 8 或更新版本。
 
@@ -137,7 +137,7 @@ Work 的第二个视图，仿照 Claude 应用的样子，用来进行 Claude Co
 - `mcp/`：Agent 工具背后的原生辅助程序
 - `scripts/` 和 `test/`：构建脚本和测试
 
-3.3.14 通过了 305 项单元测试，以及 Work、Work Chat（包括手机上的）、Agent 的浏览器工具、Dreaming、用户配置、窗口、Work Remote 和两个安装程序的测试套件，全部使用一次性数据。电脑操作的暂停是用模拟的鼠标和键盘测试的；需要独占屏幕的电脑操作测试套件没有在这个版本上运行。从 Work 外部启动会话是用模拟的 Claude Code 测试的，没有在 Claude 应用里用语音测试。记忆系统与 3.3.6 相同。见[构建和测试](docs/building.md)。
+3.3.15 通过了 305 项单元测试，以及 Work、Work Chat（包括手机上的）、Agent 的浏览器工具、Dreaming、用户配置、窗口、Work Remote 和两个安装程序的测试套件，全部使用一次性数据。电脑操作的暂停是用模拟的鼠标和键盘测试的；需要独占屏幕的电脑操作测试套件没有在这个版本上运行。Claude 从 Work 外部使用 MiniBrowser 是通过它真正的辅助程序测试的，没有在 Claude 应用里测试。有一项 Work Chat 测试的检查都通过了，但在终端还开着时强制退出应用，有时会卡住；3.3.14 也有这个问题，目前还没有修复。记忆系统与 3.3.6 相同。见[构建和测试](docs/building.md)。
 
 ## 许可
 

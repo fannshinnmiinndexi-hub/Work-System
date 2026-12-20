@@ -22,7 +22,7 @@ function defaultBounds(near) {
 }
 
 async function createBrowserWindow({ profileId, bookmarks, profiles, browsingSession, hidden,
-  bounds, dataDirectory, data, passwords, forms, quit, isBusy, openProfiles, publishAll, access, icons, downloads, openApp, pickLocalFiles, restore, onClosing, onCreated, onClosed, onFocused, onChanged, keepOnClose = () => false, empty = false, background = false, canOpenInWork = false, pageDark = () => false, togglePageDark = () => {}, appearance = () => null }) {
+  bounds, dataDirectory, data, passwords, forms, quit, isBusy, openProfiles, publishAll, access, icons, downloads, openApp, pickLocalFiles, agentUse = () => false, restore, onClosing, onCreated, onClosed, onFocused, onChanged, keepOnClose = () => false, empty = false, background = false, canOpenInWork = false, pageDark = () => false, togglePageDark = () => {}, appearance = () => null }) {
   const SHELL_URL = 'mini://app/index.html';
   let restoreOffer = null;
   const chromeHeight = () => 88 + (data.preferences.bookmarkBar && bookmarks.list().length ? 32 : 0);
@@ -103,7 +103,9 @@ async function createBrowserWindow({ profileId, bookmarks, profiles, browsingSes
   }
   function layout() {
     if (!window || window.isDestroyed() || !tabs) return;
-    const [width, height] = window.getContentSize();
+    // Minimized, Windows gives it no size: an agent's page there keeps the one it comes back to.
+    const normal = window.isMinimized() && window.getNormalBounds();
+    const [width, height] = normal ? [normal.width, normal.height] : window.getContentSize();
     const pinned = controlsPinned();
     const top = pinned ? chromeHeight() + (pushOpen() ? panelHeight : 0) : 0;
     // Below the bars, wherever they are drawn.
@@ -155,7 +157,7 @@ async function createBrowserWindow({ profileId, bookmarks, profiles, browsingSes
     bars = nextBars();
     state = {
       url: tab.url, title: tab.title, loading: tab.loading, mode: tab.mode, error: tab.error, notice: tab.notice, inWork: !!tab.workDock,
-      canOpenInWork, pageDark: pageDark(), appearance: appearance(),
+      canOpenInWork, agentUse: agentUse(), pageDark: pageDark(), appearance: appearance(),
       sizePreset,
       canGoBack: content.navigationHistory.canGoBack(), canGoForward: content.navigationHistory.canGoForward(),
       pinned: window.isAlwaysOnTop(), bookmarks: items,
@@ -183,7 +185,7 @@ async function createBrowserWindow({ profileId, bookmarks, profiles, browsingSes
       windowBackground = background; window.setBackgroundColor(background);
       // Pages and pop-ups show this colour until the site paints, instead of Chromium's white.
       tabs.repaint();
-      for (const popup of window.getChildWindows()) popup.setBackgroundColor(background);
+      for (const popup of window.getChildWindows()) if (!popup.agentFrame) popup.setBackgroundColor(background);
     }
     const popup = window.getParentWindow();
     if (!popup) window.setTitle(tab.title && tab.mode === 'page' ? `${tab.title} — MiniBrowser` : 'MiniBrowser');

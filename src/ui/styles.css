@@ -104,7 +104,7 @@ main { height:calc(100vh - var(--chrome-height));overflow:auto;background:var(--
 /* Menus: same rows as Work's menus (popup-menu). */
 .app-menu { padding:6px; } .app-menu>button { display:flex;align-items:center;gap:10px;width:100%;border:0;border-radius:var(--radius-control);background:none;padding:7px 10px;text-align:left;font-size:13.5px; }
 .app-menu>button:hover { background:var(--hover); } .app-menu small { margin-left:auto;font-size:12px;color:var(--faint); }
-.menu-divider { height:1px;background:var(--line);margin:5px 4px; } .menu-check { display:flex;align-items:center;gap:8px;padding:7px 10px;font-size:13.5px; }
+.menu-divider { height:1px;background:var(--line);margin:5px 4px; } .menu-check { display:flex;align-items:center;gap:8px;padding:7px 10px;font-size:13.5px; } .menu-check span small { display:block;margin:0; }
 .app-menu [aria-pressed="true"] { background:var(--on-bg);color:var(--on-fg); } .zoom-controls { display:flex;align-items:center;gap:6px;padding:4px 10px;font-size:13.5px; }
 .zoom-controls>span:first-child { flex:1; }
 .zoom-controls button { border:0;border-radius:6px;background:var(--pill);padding:4px 9px; } .zoom-controls button:hover { background:var(--sel); } #menu-zoom { min-width:40px;text-align:center;font-size:12px; }
