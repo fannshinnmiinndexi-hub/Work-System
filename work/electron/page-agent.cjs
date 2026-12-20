@@ -1,6 +1,9 @@
 // What agents do inside a browser page: read it in parts, list what can be clicked, click, fill, scroll.
 // The page script runs in an isolated JavaScript world: it sees the same DOM as the page, but the page
 // can't see or change its variables, so element refs can't be forged by the site.
+const path = require('node:path');
+const filePicker = require('./file-picker.cjs');
+
 const WORLD = 1001;
 const TEXT_CHUNK = 40000;
 const ELEMENT_CHUNK = 300;
@@ -264,7 +267,7 @@ function pageAgent(a) {
       }
       return [...hits];
     };
-    if (a.action !== 'locate') {
+    if (a.action !== 'locate' && a.action !== 'file-field') {
       const fields = list.filter(e => e.matches('input,textarea,select,[contenteditable],[role=textbox]'));
       const exact = fields.filter(e => label(e).toLowerCase() === q);
       return exact.length ? exact : fields.filter(e => label(e).toLowerCase().includes(q));
@@ -292,7 +295,7 @@ function pageAgent(a) {
     } else if (a.text) list = byText(a.text);
     else return { error: 'Give a ref, a text or a selector.' };
     if (a.nth == null && list.length > 1) {
-      const action = a.action === 'locate' ? { clicked: null } : a.action === 'fill' ? { filled: null } : { pressed: null, typed: null };
+      const action = a.action === 'locate' ? { clicked: null } : a.action === 'file-field' ? { attached: null } : a.action === 'fill' ? { filled: null } : { pressed: null, typed: null };
       return { ...action, matches: list.length, candidates: list.slice(0, 30).map(describe),
         reason: 'Several elements match. No input was sent. Use a ref or nth.' };
     }
@@ -435,6 +438,29 @@ function pageAgent(a) {
       }
     }
     return { error: 'The element is covered or outside the viewport. Inspect the page or take a screenshot before retrying.' };
+  }
+  // The file field for browser_upload: the element given, the one its label is for, or the only one in it;
+  // with nothing given, the page's only one. It is asked to open its picker, which Work holds back
+  // (file-picker.cjs). { button } for anything else: that is clicked.
+  if (a.action === 'file-field') {
+    const isFile = e => e?.localName === 'input' && e.type === 'file';
+    let e;
+    if ((a.ref == null || a.ref === '') && !a.selector && !a.text) {
+      const all = queryAll('input[type=file]');
+      if (!all.length) return { error: 'This page shows no file field. Give the button that asks for the file (ref, text or selector).' };
+      if (all.length > 1) return { attached: null, matches: all.length, candidates: all.slice(0, 30).map(describe), reason: 'Several file fields. Nothing was attached. Use a ref, or selector "input[type=file]" with nth.' };
+      e = all[0];
+    } else {
+      const r = resolve();
+      if (!r.e) return r;
+      const inside = [...r.e.querySelectorAll('input[type=file]')];
+      e = isFile(r.e) ? r.e : isFile(r.e.closest('label')?.control) ? r.e.closest('label').control : inside.length === 1 ? inside[0] : null;
+      if (!e) return { button: describe(r.e) };
+    }
+    if (disabled(e)) return { error: 'The file field is disabled.' };
+    const desc = describe(e);
+    if (a.open) { try { e.showPicker(); } catch { e.click(); } }
+    return { field: desc, accept: e.accept || undefined };
   }
   if (a.action === 'fill') {
     const r = resolve();
@@ -584,15 +610,16 @@ async function withTimeout(p, ms, fallback) {
   finally { clearTimeout(timer); }
 }
 
-function inPage(target, args) {
+// `gesture`: the page takes it for a press of hers (a file field opens its picker only then).
+function inPage(target, args, gesture = false) {
   // Every document gets a distinct numeric range, even after a reload or a tab change.
   const refBase = ++nextRefBase * REF_RANGE;
   const code = `(${pageAgent.toString()})(${JSON.stringify({ chunk: TEXT_CHUNK, elementChunk: ELEMENT_CHUNK, refBase, refRange: REF_RANGE, ...args })})`;
-  return target.executeJavaScriptInIsolatedWorld(WORLD, [{ code }]);
+  return target.executeJavaScriptInIsolatedWorld(WORLD, [{ code }], gesture);
 }
 
-async function inPageOrThrow(target, args) {
-  const r = await inPage(target, args);
+async function inPageOrThrow(target, args, gesture) {
+  const r = await inPage(target, args, gesture);
   if (r && r.error) throw new Error(r.error);
   return r;
 }
@@ -661,7 +688,13 @@ function sendInput(target, signal) {
   if (!connection.isAttached()) connection.attach('1.3');
   return (event, params) => {
     signal.throwIfAborted();
-    return connection.sendCommand('Input.' + event, params);
+    // Marked while it is on its way, so it isn't taken for hers (main.cjs watchUser). A page's dialog can
+    // hold the answer up: the mark goes after a second then.
+    target.workAgentSending = (target.workAgentSending || 0) + 1;
+    let marked = true;
+    const done = () => { if (marked) { marked = false; target.workAgentSending--; } };
+    setTimeout(done, 1000);
+    return connection.sendCommand('Input.' + event, params).finally(done);
   };
 }
 
@@ -697,6 +730,55 @@ async function click(page, command, aim) {
 async function fill(target, command) {
   const r = await inPageOrThrow(target, { action: 'fill', ref: command.ref, text: command.label, selector: command.selector, nth: command.nth, value: command.value });
   return r;
+}
+
+// Files given to a page without Windows' file picker (her ask, 2026-12-20): to a file field, to the one a
+// button asks with, or dropped on an element. Runs while the page's picker is held back (file-picker.cjs).
+async function upload(page, command, aim) {
+  const target = page.content, { files } = command;
+  const at = { ref: command.ref, text: command.text, selector: command.selector, nth: command.nth };
+  const given = at.ref != null || !!at.text || !!at.selector;
+  const before = target.getURL();
+  const finish = async (into, run) => {
+    const { navigated } = await settled(target, run);
+    const after = await pageState(target);
+    return { attached: files.map(file => path.basename(file)), into, pageChanged: navigated || after.url !== before, ...after,
+      note: 'The page has the files. Some pages send them at once, others after a button: check that it shows them.' };
+  };
+  if (command.drop) {
+    if (!given) throw new Error('drop needs the element to drop the files on (ref, text or selector).');
+    const spot = await page.withSurface(async signal => {
+      const hit = await inPageOrThrow(target, { action: 'locate', ...at });
+      if (!hit.desc) return hit;
+      const send = sendInput(target, signal), data = { items: [], files, dragOperationsMask: 1 };
+      for (const type of ['dragEnter', 'dragOver', 'drop']) await send('dispatchDragEvent', { type, x: hit.x, y: hit.y, data });
+      return hit;
+    });
+    if (spot.needsViewport) return spot;
+    if (!spot.desc) { const { clicked: _none, ...rest } = spot; return { attached: null, ...rest }; }
+    return finish(spot.desc, async () => {});
+  }
+  let field = given ? null : filePicker.pending(target), into = 'the field the page asked with';
+  if (!field) {
+    filePicker.forget(target);
+    const found = await inPageOrThrow(target, { action: 'file-field', open: true, ...at }, true);
+    if (found.candidates) return found;
+    into = found.field;
+    if (found.button) {
+      const clicked = await click(page, command, aim);
+      if (clicked.needsViewport) return clicked;
+      if (!clicked.clicked) { const { clicked: _none, ...rest } = clicked; return { attached: null, ...rest }; }
+      into = clicked.clicked;
+    }
+    field = await filePicker.next(target, 3000);
+    if (!field) {
+      if (found.button) return { attached: null, clicked: into, ...(await pageState(target)), reason: 'It was clicked, but asked for no file. It may have opened a menu or a dialog: inspect the page and give the control that asks for the file, or use drop: true on the area that takes dropped files.' };
+      throw new Error('The file field did not take files. Inspect the page, and give the button that asks for the file.');
+    }
+  }
+  if (files.length > 1 && !field.multiple) throw new Error('This field takes one file at a time. Nothing was attached; give it one (no target needed now).');
+  filePicker.forget(target);
+  return finish(into, () => filePicker.give(target, field, files).catch(() => { throw new Error('The page changed, and that file field is gone. Inspect it and try again.'); }));
 }
 
 async function scroll(target, command) {
@@ -911,4 +993,4 @@ async function wait(target, command) {
   }
 }
 
-module.exports = { inspect, click, fill, scroll, navigate, httpUrl, press, wait, validateWait, paneRect, settled, arrived, pageState };
+module.exports = { inspect, click, fill, upload, scroll, navigate, httpUrl, press, wait, validateWait, paneRect, settled, arrived, pageState };

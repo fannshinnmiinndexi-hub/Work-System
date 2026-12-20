@@ -37,7 +37,7 @@ const SLOW = new Set(['chat:plugins', 'chat:plugin']);
 // The browser's pages are the host's: the PC in control sees pictures of them and sends her input
 // (remote-browser.cjs, src/remote/browser-mirror.js). Its own pages, set aside during a session,
 // still answer these.
-const LOCAL_IN_REMOTE = new Set(['browser:view', 'browser:active', 'browser:place', 'browser:devtools',
+const LOCAL_IN_REMOTE = new Set(['browser:view', 'browser:sets', 'browser:place', 'browser:devtools',
   // Voice typing (Win+H) types into this PC's window.
   'dictation:start']);
 const LOCAL_EVENTS = new Set(['browser:view-state', 'browser:open-tab']);

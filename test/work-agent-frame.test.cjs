@@ -172,10 +172,12 @@ test('amber while Claude Code asks in its terminal, whether its screen or its al
     window.cw.pty.write(t.ptyId, command);
     return t.ptyId;
   }, "[IO.File]::WriteAllText('" + file.replaceAll("'", "''") + "', $env:WORKSPACE_BROWSER_TOKEN)\r");
-  const before = token;
+  const before = token, shown = await work.evaluate(() => window.__app.browser.set.key);
   token = await until(() => { try { const v = fs.readFileSync(file, 'utf8'); return /^[0-9a-f]{64}$/.test(v) && v; } catch { return false; } }, 'No terminal credential.');
   try {
-    await mcp('browser_inspect');
+    // A session of its own: it has no tabs yet, and its browser shows as its terminal tab is the one she's in.
+    assert.match((await mcp('browser_inspect')).error, /This session has no browser tab/);
+    await mcp('browser_navigate', { url: base });
     await says('working', 'An agent is using the browser');
     const screen = JSON.parse(fs.readFileSync(path.join(root, 'work', 'test', 'fixtures', 'chat-prompts.json'), 'utf8')).question;
     // A question on the screen (a real one's text), the terminal quiet under it.
@@ -200,6 +202,7 @@ test('amber while Claude Code asks in its terminal, whether its screen or its al
     await off('It stayed after the agent went quiet.', 12000);
   } finally {
     token = before;
+    await work.evaluate(key => window.__app.browser.show(window.__app.browser.sets.get(key)), shown);
     await work.evaluate(() => window.__app.closePanel('terminal'));
   }
 });

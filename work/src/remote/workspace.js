@@ -82,7 +82,10 @@ export function createWorkspaceMirror(app) {
   // The browser panel isn't mirrored: on the PC in control it is that PC's own, and pages load
   // there (the host's dev servers and local files through Work Remote). This puts back this
   // window's own tabs after a session; their pages stayed open, set aside.
+  // They were the tabs of the browser shown then (a session's own, browser.js); the others stayed as they were.
+  // Until they are back, the panel stays on that browser, whatever conversation Chat goes to (browser.js `aside`).
   function restorePages(delta) {
+    if (browser.aside !== null) { browser.set = browser.ownSet(browser.aside); browser.aside = null; }
     if (Array.isArray(delta.pages)) {
       browser.tabs = [];
       for (const data of delta.pages) {
@@ -98,7 +101,9 @@ export function createWorkspaceMirror(app) {
       browser.renderTabs();
       browser.syncNav();
       browser.placeNative();
+      browser.tellMain();
     }
+    browser.follow();
   }
 
   // At the start of a session: the browser panel shows the host's pages (browser-mirror.js).
@@ -116,8 +121,24 @@ export function createWorkspaceMirror(app) {
     return { pages: browser.tabs.filter(t => t.id && !t.native).map(t => pick(t, pageKeys)), active: own,
       asks: (app.remoteAsks || []).splice(0) };
   }
+  // The phone's own conversation, whatever this window shows: its browser's tabs (phone-link.cjs). One
+  // without a browser has no tabs yet; a new tab there makes it.
+  function browserPagesOf(key) {
+    const set = browser.sets.get(key);
+    return { pages: (set?.tabs || []).filter(t => t.id && !t.native).map(t => pick(t, pageKeys)), active: set?.active && !set.active.native ? set.active.id ?? null : null,
+      asks: (app.remoteAsks || []).splice(0) };
+  }
+  async function browserOf(key, op, ...args) {
+    const set = browser.setFor(key);
+    if (op === 'new') await browser.newTab(typeof args[0] === 'string' ? args[0] : 'about:blank', false, set)?.created;
+    else if (op === 'navigate' && typeof args[1] === 'string') {
+      const t = set.tabs.find(x => x.id === args[0]);
+      if (t && !t.native) { browser.activate(t); t.url = args[1]; t.blank.style.display = args[1] === 'about:blank' ? '' : 'none'; browser.command(t, 'navigate', args[1]); }
+    } else if (set.tabs.some(x => x.id === args[0])) await browserDo(op, ...args);
+    return browserPagesOf(key);
+  }
   async function browserDo(op, id, value, after) {
-    const t = browser.tabs.find(x => x.id === id);
+    const t = browser.allTabs().find(x => x.id === id);
     if (op === 'new') {
       if (!app.api.getPanel('browser') && !app.chatOn) app.addPanel('browser');
       await browser.newTab(typeof id === 'string' ? id : 'about:blank', false)?.created;
@@ -135,6 +156,7 @@ export function createWorkspaceMirror(app) {
   // session's tabs at its end (the main process closes their pages).
   function clearPages(close) {
     mirror.stop();
+    if (!close) browser.aside = browser.set.key;
     for (const t of browser.tabs) {
       if (t.mirror) { t.host.remove(); continue; }
       if (t.id && !t.native) {
@@ -303,7 +325,7 @@ export function createWorkspaceMirror(app) {
 
   setInterval(() => { if (local) flush(); hostFlush(); }, 110);
   return {
-    snapshot, apply, flush, leave, ready: () => ready, browserPages, browser: browserDo, taken,
+    snapshot, apply, flush, leave, ready: () => ready, browserPages, browser: browserDo, browserPagesOf, browserOf, taken,
     // On the host: a conversation the PC in control just started (remote-workspace.cjs), taken in at once.
     adoptChat: chat => app.chat?.adoptChats([chat], []),
     // Its terminals as they show here, for the PC in control to draw (terminal.js screens).

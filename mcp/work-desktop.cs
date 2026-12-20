@@ -106,8 +106,12 @@ internal static class WorkDesktop
                 var request = Json.Deserialize<Dictionary<string, object>>(line);
                 if (request == null) throw new ArgumentException("Not a request.");
                 request.TryGetValue("id", out id);
+                began = false;
+                sent = 0;
                 reply["result"] = Run(request);
             }
+            // She used the mouse or keyboard: what was sent by then, for Work to say.
+            catch (OperationCanceledException) { reply["result"] = new Dictionary<string, object> { { "interrupted", true }, { "began", began }, { "typed", sent } }; }
             catch (Exception error) { reply["error"] = Describe(error); }
             reply["id"] = id;
             Send(reply);
@@ -1177,7 +1181,10 @@ internal static class WorkDesktop
     private static Thread watcher;
     private static uint watcherThread;
     private static bool hooked;
-    private static volatile bool watching, interrupted, reported;
+    private static volatile bool watching, interrupted;
+    private static bool began; // a press, a wheel turn or a key went out for this request (not only a move)
+    private static int sent;   // characters typed for it
+    private static volatile int reportedAt; // Environment.TickCount of the last event, 0 for none yet
     // Where the agent last put the pointer: real movement away from it is the user's.
     private static volatile int anchorX, anchorY;
     private static LowLevelProc mouseProc, keyProc;
@@ -1191,7 +1198,7 @@ internal static class WorkDesktop
             if (reset)
             {
                 interrupted = false;
-                reported = false;
+                reportedAt = 0;
                 POINT at;
                 if (GetCursorPos(out at)) { anchorX = at.X; anchorY = at.Y; }
             }
@@ -1232,8 +1239,10 @@ internal static class WorkDesktop
     private static void Report(string input)
     {
         interrupted = true;
-        if (reported) return;
-        reported = true;
+        // While she goes on, again every half second: Work counts from her last one.
+        int now = Environment.TickCount;
+        if (reportedAt != 0 && unchecked(now - reportedAt) < 500) return;
+        reportedAt = now == 0 ? 1 : now;
         ThreadPool.QueueUserWorkItem(state =>
         {
             try { Send(new Dictionary<string, object> { { "event", "user" }, { "input", input } }); } catch (Exception) { }
@@ -1242,13 +1251,19 @@ internal static class WorkDesktop
 
     private static IntPtr MouseHook(int code, IntPtr wParam, IntPtr lParam)
     {
-        if (code >= 0 && watching && !reported)
+        if (code >= 0 && watching)
         {
             var info = (MSLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(MSLLHOOKSTRUCT));
             if ((info.flags & 3) == 0) // neither LLMHF_INJECTED nor LLMHF_LOWER_IL_INJECTED
             {
                 int message = wParam.ToInt32();
-                if (message != 0x200 || Math.Abs(info.pt.X - anchorX) > 6 || Math.Abs(info.pt.Y - anchorY) > 6) Report("mouse");
+                if (message != 0x200 || Math.Abs(info.pt.X - anchorX) > 6 || Math.Abs(info.pt.Y - anchorY) > 6)
+                {
+                    // From where it is now: a mouse that only trembles isn't used.
+                    anchorX = info.pt.X;
+                    anchorY = info.pt.Y;
+                    Report("mouse");
+                }
             }
         }
         return CallNextHookEx(IntPtr.Zero, code, wParam, lParam);
@@ -1256,7 +1271,7 @@ internal static class WorkDesktop
 
     private static IntPtr KeyHook(int code, IntPtr wParam, IntPtr lParam)
     {
-        if (code >= 0 && watching && !reported)
+        if (code >= 0 && watching)
         {
             var info = (KBDLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(KBDLLHOOKSTRUCT));
             int message = wParam.ToInt32();
@@ -1267,7 +1282,7 @@ internal static class WorkDesktop
 
     private static void CheckInterrupted()
     {
-        if (interrupted) throw new OperationCanceledException("The user took over (they moved the mouse or pressed a key), so Work stopped this.");
+        if (interrupted) throw new OperationCanceledException("The user used the mouse or a key, so Work paused this.");
     }
 
     // ---------- sending input ----------
@@ -1291,6 +1306,7 @@ internal static class WorkDesktop
     private static void Inject(List<INPUT> inputs)
     {
         if (inputs.Count == 0) return;
+        foreach (var input in inputs) if (input.type == 1 || (input.u.mi.dwFlags & MOVE) == 0) began = true;
         if (SendInput((uint)inputs.Count, inputs.ToArray(), Marshal.SizeOf(typeof(INPUT))) == 0)
             throw new InvalidOperationException("Windows refused the input: the PC may be locked, or a Windows security prompt is showing.");
     }
@@ -1798,7 +1814,7 @@ internal static class WorkDesktop
                     moved = false;
                 }
                 Inject(run);
-                typed++;
+                sent = ++typed;
                 if (!Answers()) throw new InvalidOperationException("The app stopped answering after " + typed + " of " + text.Length + " characters were sent. Look at what arrived before typing more.");
                 if (enter || tab) { moved = true; line = i + 1; Thread.Sleep(60); continue; }
                 // Half of a character outside the basic plane (an emoji) doesn't show on its own.

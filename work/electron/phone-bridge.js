@@ -471,7 +471,7 @@
 
   window.cw = {
     // Work Remote's, but for one thing: the browser's pages are the PC's, as pictures (src/phone.js).
-    remote: new Proxy({ browser: (...args) => call('phone:browser', ...args) }, { get: (t, name) => t[name] || (String(name).startsWith('on') ? none : no('Work Remote')) }),
+    remote: new Proxy({ browser: (...args) => call('phone:browser', args, window.__app?.chat?.current?.id) }, { get: (t, name) => t[name] || (String(name).startsWith('on') ? none : no('Work Remote')) }),
     openExternal: (url) => { if (app?.open) app.open(String(url)); else window.open(url, '_blank'); return Promise.resolve(true); },
     win: {
       minimize() {}, toggleMaximize() {}, close() {}, cancelClose() {}, onCloseRequested: none, confirmClose: () => Promise.resolve('discard'),
@@ -549,7 +549,7 @@
       notify() {},
       onOpen: none, onRing: none,
     },
-    browser: { setActive() {}, devTools() {}, view: no('The browser'), place() {}, onState: none, onOpenTab: none },
+    browser: { sets() {}, devTools() {}, view: no('The browser'), place() {}, onState: none, onOpenTab: none },
     dreaming: { open: no('Dreaming') },
     miniBrowser: { native: nil, placeNative() {}, onNativeState: none, onNativeMoved: none, onNativeReturned: none, onNativeSelect: none },
     servers: { list: pass('servers:list'), start: pass('servers:start'), stop: pass('servers:stop'), ensureFile: pass('servers:ensure-file') },

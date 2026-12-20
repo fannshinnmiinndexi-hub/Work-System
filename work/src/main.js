@@ -235,6 +235,7 @@ class App {
     if (on) { this.workLayout = this.api.toJSON(); this.chatPanels = this.workOrder(); this.chatFilesShown = false; this.applyChatLayout(); }
     else { this.restoreWorkLayout(); this.files.chatTree(); } // Work's tree as Work left it
     this.chat.shown(on);
+    this.browser.follow(); // the conversation's own browser
     this.updateToggles();
   }
 

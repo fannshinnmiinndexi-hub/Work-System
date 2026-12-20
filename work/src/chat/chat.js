@@ -1830,7 +1830,10 @@ export class ChatView {
   set current(S) {
     if (S !== this.shownS && this.selFor !== undefined && this.selFor !== S && this.replyOpen) this.hideSelBar(true);
     this.shownS = S;
+    this.app.browser?.follow(); // its own browser beside it
   }
+  // Whose browser the panel shows: this conversation's, or the start page's.
+  browserKey() { return this.shownS ? this.shownS.id : 'new'; }
   // A transcript time (the PC's clock) on this one's.
   localTime(ts) { return Date.parse(ts || '') - this.skew; }
 
@@ -2670,7 +2673,14 @@ export class ChatView {
     const title = (S.aside ? 'Side chat: ' : '') + this.titleOf(S);
     if (this.app.phoneUI) return this.app.phoneUI.alert(S, kind, title);
     window.cw.pty.notify(S.term.ptyId, title, kind, false, true);
+    if (kind === 'permission') this.app.terminal.awaitAnswer(S.term);
     this.ring(kind);
+  }
+
+  // A conversation's terminal (terminal.js awaitAnswer): the conversation shows here.
+  inView(t) {
+    const S = this.sessions.get(t.chatId);
+    return !!S && this.on && this.isShown(S) && !document.hidden;
   }
 
   // The conversations she is looking at here now (for the other side of Work Chat Android: chat.js notify).
@@ -4008,6 +4018,7 @@ export class ChatView {
     }
     if (F.term && this.app.terminal.owns(F.term)) this.app.terminal.remove(F.term);
     F.term = null; F.queue = []; F.prompt = null; F.working = false;
+    this.app.browser.ended(F.id, F.parent);
     if (P) {
       const at = P.asides.indexOf(F);
       P.asides = P.asides.filter((x) => x !== F);
@@ -5875,6 +5886,7 @@ export class ChatView {
     this.choice = { mode: '', model: '', effort: '', permission: '' };
     S.loaded = true;
     this.keepView();
+    this.app.browser.began(S.id);
     this.current = S;
     this.showDraft(S);
     this.el.classList.remove('is-empty');
@@ -6031,6 +6043,7 @@ export class ChatView {
       S.pending = { model: this.choice.model || undefined, effort: this.choice.effort || undefined, permission: this.choice.permission || undefined, ultracode: this.choice.ultracode || undefined };
       this.choice = { mode: '', model: '', effort: '', permission: '' };
       S.loaded = true;
+      this.app.browser.began(S.id);
       this.current = S;
       this.el.classList.remove('is-empty');
     }

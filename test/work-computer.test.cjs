@@ -275,11 +275,11 @@ test('act needs the app approved to use; the pop-up then names the agent and the
   const asking = mcp(first.token, 'request_access', { apps: ['desktop-fixture', 'chrome.exe'], reason: 'To toggle a fixture control.', level: 'use' });
   const page = await shown('To toggle a fixture control.');
   assert.equal(await page.locator('#title').innerText(), 'Let an agent use this app?');
-  assert.match(await page.locator('#scope').innerText(), /click, type.*Moving your mouse or pressing a key stops it/);
+  assert.match(await page.locator('#scope').innerText(), /click, type.*Using the mouse or keyboard yourself pauses it/);
   await answer('To toggle a fixture control.', true);
   const reply = await asking;
   assert.deepEqual([reply.approved, reply.level], [['desktop-fixture'], 'use']);
-  assert.match(reply.stop, /moving the mouse/);
+  assert.match(reply.stop, /only pauses you.*15 seconds/);
   const toggled = await mcp(first.token, 'act', { window: A, ref, action: 'toggle' });
   assert.ok(toggled.text, toggled.error);
   assert.match(toggled.text, /^Toggled \[\d+\] CheckBox "Fixture check" in desktop-fixture\.\nNow: \[\d+\] CheckBox.* "Fixture check" \(unchecked/);

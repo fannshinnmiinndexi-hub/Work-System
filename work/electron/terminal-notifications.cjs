@@ -5,7 +5,11 @@ const path = require('node:path');
 
 const WIDTH = 352;
 
-function createTerminalNotifications({ appearance, openTerminal }) {
+// An agent that waits for her: these stay until she answers, looks at it or dismisses them (her ask,
+// 2026-12-20; they went after 20 seconds). The others go by themselves.
+const WAITS = new Set(['permission', 'handoff']);
+
+function createTerminalNotifications({ appearance, openTerminal, openWindow }) {
   const alerts = new Map();
   let popup;
   let loaded;
@@ -13,8 +17,13 @@ function createTerminalNotifications({ appearance, openTerminal }) {
   let shown;
   let closing = false;
   let fitLate;
+  let handoffs = 0;
 
-  function current() { return alerts.values().next().value; }
+  const waits = () => [...alerts.values()].filter(item => WAITS.has(item.kind));
+  // News first, for its few seconds; then the latest agent that waits.
+  function current() { return [...alerts.values()].find(item => !WAITS.has(item.kind)) || waits().at(-1); }
+  // More than one waits: the pop-up says how many others.
+  const others = item => waits().filter(x => x !== item).length;
   function dismiss(item) {
     if (item && alerts.get(item.key) === item) alerts.delete(item.key);
     void render();
@@ -42,12 +51,12 @@ function createTerminalNotifications({ appearance, openTerminal }) {
     if (item.win.isDestroyed()) { dismiss(item); return; }
     shown = item;
     window.webContents.send('terminal-notification:show', {
-      title: item.title, label: item.label, button: item.button, colors: appearance().colours.work.vars,
+      title: item.title, label: item.label, button: item.button, more: others(item), colors: appearance().colours.work.vars,
     });
     // It shows once the page has measured what it says (fit); if it doesn't say, at its first size.
     clearTimeout(fitLate);
     fitLate = setTimeout(() => place(108), 800);
-    timer = setTimeout(() => dismiss(item), item.kind === 'permission' ? 20000 : 7500);
+    if (!WAITS.has(item.kind)) timer = setTimeout(() => dismiss(item), 7500);
   }
   // At the bottom right of its window's screen, as tall as its text: set each time it shows, at that
   // screen's scale (her report, 2026-12-11: the window came out taller than the card in it).
@@ -67,7 +76,7 @@ function createTerminalNotifications({ appearance, openTerminal }) {
   ipcMain.on('terminal-notification:action', (event, action) => {
     if (!popup || event.sender !== popup.webContents || event.senderFrame !== event.sender.mainFrame) return;
     const item = shown;
-    if (action === 'open' && item && !item.win.isDestroyed()) openTerminal(item.win, item.id);
+    if (action === 'open' && item && !item.win.isDestroyed()) { if (item.kind === 'handoff') openWindow(item.win); else openTerminal(item.win, item.id); }
     if (action === 'open' || action === 'dismiss') dismiss(item);
   });
 
@@ -82,10 +91,21 @@ function createTerminalNotifications({ appearance, openTerminal }) {
       if (!Object.hasOwn(titles, kind)) return false;
       const label = [workspace && path.basename(workspace), typeof terminal === 'string' && terminal.slice(0, 80)].filter(Boolean).join(' · ');
       if (alerts.size >= 20 && !alerts.has(key)) return false;
+      alerts.delete(key); // the latest, last
       alerts.set(key, { key, win, id, label, kind, title: titles[kind], button: chat ? 'Open Work Chat' : 'Open terminal' });
-      if (current()?.key === key) void render();
+      if (current()?.key === key || WAITS.has(shown?.kind)) void render();
       return true;
     },
+    // An agent handed her a browser page (browser_profiles handoff). Returns what takes the pop-up away.
+    handoff(win, text) {
+      if (closing) return () => {};
+      const item = { key: `handoff:${win.id}:${++handoffs}`, win, label: text, kind: 'handoff', title: 'An agent waits for you in the browser', button: 'Open Work' };
+      alerts.set(item.key, item);
+      void render();
+      return () => dismiss(item);
+    },
+    // She answered the agent in this terminal, or looks at it: its pop-up has nothing more to say.
+    answered(windowId, id) { const item = alerts.get(windowId + ':' + id); if (item?.kind === 'permission') dismiss(item); },
     closeTerminal(windowId, id) { const item = alerts.get(windowId + ':' + id); if (item) dismiss(item); },
     closeWindow(id) {
       for (const [key, item] of alerts) if (item.win.id === id) alerts.delete(key);

@@ -69,6 +69,7 @@ function moveTab(tab, target, { record, publish, returned, opened, selected }, w
     },
     command(action, value) {
       if (released || content.isDestroyed()) return;
+      content.workUserAt = Date.now(); // her own use of it: an agent there waits (user-pause.cjs)
       const history = content.navigationHistory;
       if (action === 'back' && history.canGoBack()) history.goBack();
       if (action === 'forward' && history.canGoForward()) history.goForward();

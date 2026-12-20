@@ -155,13 +155,15 @@ contextBridge.exposeInMainWorld('cw', {
     onData: (cb) => on('pty:data', cb),
     onExit: (cb) => on('pty:exit', cb),
     notify: (id, title, kind, inView, chat) => ipcRenderer.send('pty:notify', id, title, kind, inView === true, chat === true),
+    // The agent alerted for was answered, or its terminal is in view: the pop-up goes.
+    answered: (id, looking) => ipcRenderer.send('pty:answered', id, looking === true),
     onOpen: (cb) => on('pty:open', cb),
     onRing: (cb) => on('pty:ring', cb), // a terminal's pop-up came up: Chat's sound, by her settings
   },
   browser: {
-    setActive: (id) => ipcRenderer.send('browser:active', id),
+    sets: (value) => ipcRenderer.send('browser:sets', value),
     devTools: (id) => ipcRenderer.send('browser:devtools', id),
-    view: (action, id, value) => ipcRenderer.invoke('browser:view', action, id, value),
+    view: (action, id, value, focus) => ipcRenderer.invoke('browser:view', action, id, value, focus),
     place: (id, rect, selected) => ipcRenderer.send('browser:place', id, rect, selected),
     onState: (cb) => on('browser:view-state', cb),
     onOpenTab: (cb) => on('browser:open-tab', cb),

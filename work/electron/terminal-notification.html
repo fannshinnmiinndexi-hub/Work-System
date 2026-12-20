@@ -16,6 +16,7 @@
   button:hover { background: var(--hover); }
   button:focus-visible { outline: 2px solid var(--accent); }
   #open { margin-top: 6px; }
+  #more { margin-left: 8px; color: var(--muted); font-size: 13px; }
   #dismiss { position: absolute; top: 7px; right: 8px; padding: 0 7px; font-size: 18px; }
 </style>
 </head>
@@ -23,15 +24,16 @@
 <main>
   <strong id="status"></strong>
   <p id="terminal"></p>
-  <button id="open">Open terminal</button>
+  <button id="open">Open terminal</button><span id="more"></span>
   <button id="dismiss" aria-label="Dismiss">×</button>
 </main>
 <script>
-  terminalNotification.onShow(({ title, label, button, colors }) => {
+  terminalNotification.onShow(({ title, label, button, more, colors }) => {
     document.getElementById('open').textContent = button || 'Open terminal';
     for (const [key, value] of Object.entries(colors)) document.documentElement.style.setProperty(key, value);
     document.getElementById('status').textContent = title;
     document.getElementById('terminal').textContent = label;
+    document.getElementById('more').textContent = more ? `${more} more waiting` : '';
     // Its height without the window's: down to the button, then the padding and border below it.
     requestAnimationFrame(() => {
       const m = getComputedStyle(document.querySelector('main'));

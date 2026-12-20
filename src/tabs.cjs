@@ -49,7 +49,10 @@ class BrowserTabs {
       preload: path.join(__dirname, 'page-preload.cjs'),
       // HTML/video fullscreen fills this view without enlarging the floating window.
       // Developer tools (F12) are allowed for pages, also while the page is shown in Work.
-      disableHtmlFullscreenWindowResize: true, devTools: true
+      disableHtmlFullscreenWindowResize: true, devTools: true,
+      // A page that loads takes the focus only where she sees it selected (did-navigate below): one an
+      // agent uses in Work must not take it from what she types.
+      focusOnNavigation: false
     } });
     tab.content = tab.view.webContents;
     tab.view.setBackgroundColor(this.pageBackground());
@@ -365,7 +368,10 @@ class BrowserTabs {
     for (const name of ['did-navigate', 'did-navigate-in-page']) {
       listen(name, (_event, url, ...details) => {
         if (name === 'did-navigate-in-page' && !details[0]) return;
-        if (name === 'did-navigate') tab.httpStatus = details[0];
+        if (name === 'did-navigate') {
+          tab.httpStatus = details[0];
+          if (!tab.workDock && tab.owner.active === tab && tab.mode === 'page' && tab.view.getVisible() && tab.owner.window.isFocused()) content.focus();
+        }
         if (tab.mode === 'page') tab.url = url;
         if (name === 'did-navigate-in-page' || !details[0] || (details[0] >= 200 && details[0] < 400)) tab.owner.visited?.(tab, url);
         tab.owner.changed();

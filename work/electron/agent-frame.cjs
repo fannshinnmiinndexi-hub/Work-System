@@ -90,7 +90,8 @@ async function ring(find, place) {
   return true;
 }
 
-function createAgentFrames() {
+// `shows(record, name, who)`: whether what this agent uses is what its panel shows now (a session's own browser may not be).
+function createAgentFrames({ shows = () => true } = {}) {
   let screens = new Map(); // display id -> window
   const onScreen = new Map(); // terminal token -> { name, folder, doing }: the agents using the computer
   const records = new Map(); // Work window's record -> { panels: Map(name -> { rect, win, agents }), sync }
@@ -121,18 +122,19 @@ function createAgentFrames() {
     if (!entry) return;
     const host = record.win;
     const { rect } = entry;
+    const agents = [...entry.agents].filter(([, who]) => shows(record, name, who));
     if (entry.win?.isDestroyed()) entry.win = null;
-    if (host.isDestroyed() || !rect || !host.isVisible() || host.isMinimized()) {
+    if (host.isDestroyed() || !rect || !agents.length || !host.isVisible() || host.isMinimized()) {
       if (entry.win) { entry.win.destroy(); entry.win = null; }
       return;
     }
     const area = host.getContentBounds(), zoom = host.webContents.getZoomFactor();
     const bounds = { x: Math.round(area.x + rect.x * zoom), y: Math.round(area.y + rect.y * zoom), width: Math.round(rect.width * zoom), height: Math.round(rect.height * zoom) };
     if (bounds.width < 40 || bounds.height < 40) return;
-    if (!entry.win) entry.win = frameWindow('panel-' + name, bounds, viewFor(entry.agents), host);
+    if (!entry.win) entry.win = frameWindow('panel-' + name, bounds, viewFor(agents), host);
     entry.win.wanted = bounds;
     entry.win.setBounds(bounds);
-    setView(entry.win, viewFor(entry.agents));
+    setView(entry.win, viewFor(agents));
   }
   const FOLLOWED = ['move', 'resize', 'show', 'hide', 'minimize', 'restore', 'maximize', 'unmaximize'];
   const tellPage = record => {
@@ -195,6 +197,8 @@ function createAgentFrames() {
       if (onScreen.has(token)) syncScreens();
       for (const [record, at] of records) for (const [name, entry] of at.panels) if (entry.agents.has(token)) syncPanel(record, name);
     },
+    // The panel shows another session's browser.
+    refresh(record) { for (const name of records.get(record)?.panels.keys() || []) syncPanel(record, name); },
     placePanel(record, name, rect) {
       const entry = records.get(record)?.panels.get(name);
       if (!entry) return;

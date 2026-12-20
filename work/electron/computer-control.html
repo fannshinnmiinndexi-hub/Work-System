@@ -21,7 +21,7 @@
 <body>
 <main>
   <div id="rows"></div>
-  <p class="hint" id="hint" hidden>Moving the mouse or pressing a key also stops it.</p>
+  <p class="hint" id="hint" hidden>Using the mouse or keyboard yourself pauses it; it goes on once you’ve been away from them for 15 seconds.</p>
 </main>
 <script>
   computerControl.onShow(({ rows, colors }) => {
@@ -37,6 +37,7 @@
       const app = row.app ? Object.assign(document.createElement('strong'), { textContent: row.app }) : null;
       // verb: apps approved without asking (Approve every app), "may now look at" or "may now use".
       if (row.waiting) title.append(agent, ' is waiting for you');
+      else if (row.paused) title.append(agent, ' is paused while you use the PC');
       else if (row.verb && app) title.append(agent, ` ${row.verb} `, app);
       else title.append(agent, row.pointer ? ' is using the mouse and keyboard' : ' is working', ...(app ? [' in ', app] : []));
       const where = document.createElement('p');

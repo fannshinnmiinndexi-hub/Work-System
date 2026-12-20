@@ -102,7 +102,7 @@ async function remotePaste(mode, sendImage) {
 // `env(windowId)`: what a terminal of that window adds to the environment (the agent browser tools).
 // `agentBin`: a folder put first on the terminals' PATH (Work's `codex`).
 // `resized(record, id, cols, rows)`: a terminal took a new size (Chat on the phone follows it, phone-link.cjs).
-function startTerminals({ handleWork, onWork, ownRecord, env, agentBin, notify, closeAlert, monitor, resized }) {
+function startTerminals({ handleWork, onWork, ownRecord, env, agentBin, notify, answered, closeAlert, monitor, resized }) {
   let pty = null;
   try { pty = require('@lydell/node-pty'); } catch (e) { console.error('[pty] failed to load node-pty:', e.message); }
 
@@ -204,6 +204,7 @@ function startTerminals({ handleWork, onWork, ownRecord, env, agentBin, notify, 
     entry.queue = null;
   });
   onWork('pty:notify', (e, id, title, kind, inView, chat) => { if (ownPty(e, id)) notify(ownRecord(e), id, title, kind, inView === true, chat === true); });
+  onWork('pty:answered', (e, id, looking) => { if (ownPty(e, id)) answered(ownRecord(e), id, looking === true); });
   onWork('pty:write', (e, id, data) => {
     const entry = ownPty(e, id);
     if (!entry || entry.exited) return;

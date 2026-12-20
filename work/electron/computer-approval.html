@@ -51,9 +51,9 @@
     deny.textContent = now || front ? 'Not now' : 'Deny';
     allow.textContent = now ? 'Go ahead' : 'Allow';
     document.getElementById('scope').textContent = now
-      ? `Go ahead: until it finishes this reply. Not now: it waits while ${front} is in front. Moving your mouse or pressing a key stops it.`
+      ? `Go ahead: until it finishes this reply. Not now: it waits while ${front} is in front. Using the mouse or keyboard yourself pauses it.`
       : use
-      ? 'To look, click, type and press its controls, for as long as this terminal stays open. Moving your mouse or pressing a key stops it.'
+      ? 'To look, click, type and press its controls, for as long as this terminal stays open. Using the mouse or keyboard yourself pauses it.'
       : 'Only to look, for as long as this terminal stays open. Other apps stay covered.';
     document.getElementById('where').textContent = folder ? `From a Work terminal in ${folder}` : 'From a Work terminal';
     document.getElementById('apps').replaceChildren(...apps.map(item => {

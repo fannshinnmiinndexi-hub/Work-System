@@ -262,7 +262,11 @@ function createPhoneLink(deps) {
       // phoneHost usage); the reading reaches the phone with its next sync (cw.chat.usage).
       case 'phone:usage': return deps.view(record, 'usage');
       case 'phone:close-terminal': return Number.isSafeInteger(args[0]) && !limited(s) ? deps.view(record, 'closeTerm', args[0]) : false;
-      case 'phone:browser': return deps.browser(record, args);
+      // Its conversation's own browser (a restricted phone's only of a conversation it may open).
+      case 'phone:browser': {
+        const [what, key] = args;
+        return deps.browser(record, what, typeof key === 'string' && key && (!limited(s) || ownId(s, key)) ? key : undefined);
+      }
       case 'chat:image': {
         const data = typeof args[0] === 'string' && args[0].length <= MAX_IMAGE ? Buffer.from(args[0], 'base64') : null;
         return data?.length ? deps.run(record, ch, [data]) : null;

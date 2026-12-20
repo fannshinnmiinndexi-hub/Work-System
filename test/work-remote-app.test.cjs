@@ -30,7 +30,7 @@ async function until(check, why) {
   throw new Error(why);
 }
 
-test('two Work instances share one live workspace, with host lock and fresh reconnect', { timeout: 95000 }, async () => {
+test('two Work instances share one live workspace, with host lock and fresh reconnect', { timeout: 115000 }, async () => {
   const relay = createRelay({ poll: 100, lease: 2000 });
   const fixture = newRuntimeFixture('suite-remote-');
   const logs = [], profilePaths = [], apps = [], pasted = [];
@@ -225,8 +225,11 @@ test('two Work instances share one live workspace, with host lock and fresh reco
     await client.keyboard.press('Backspace');
     await until(async () => await hostField('document.querySelector("input").value') === 'Hi 你', 'Typing on the picture did not reach the host’s page.');
     // Claude's browser tools on the controlled host: a click goes through the host's lock.
+    // She has just typed in that page, so Claude's click waits until she has been away for 15 s (user-pause.cjs).
+    const typedAt = Date.now();
     const clicked = await claudeTool('click', 'text=For Claude');
     assert.equal(clicked.result?.how, 'mouse', 'Claude’s click: ' + JSON.stringify(clicked));
+    assert.ok(Date.now() - typedAt > 13000, 'Claude clicked while she was using the page from the PC in control.');
     assert.equal(await hostField('document.querySelectorAll("button")[1].textContent'), 'Claude clicked');
     // What the host's page would ask on the host's screen is asked on the PC in control.
     // A confirm: answered here, the page goes on there. (Playwright dismisses a dialog no one listens

@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.3.11 — 2026-12-20
+
+- Using the mouse or keyboard yourself no longer stops an agent that uses the computer: it pauses, and goes on once you have been away from them for 15 seconds. It then looks at the screen again before it clicks or types, so nothing lands where things have moved. **Stop** in the pop-up still stops it, until you type in its terminal. The pop-up says when it is paused.
+- The same in the browser panel: click, scroll or type in the page an agent is working in, or send it to another address, and the agent waits until you have been away from it for 15 seconds, then goes on. It can still read the page meanwhile, and the border says it is paused. Moving the mouse over the page doesn't pause it.
+- Each session has its own browser. Agents in the same folder no longer share tabs, so they can use the browser at the same time. In Work Chat the panel shows the browser of the conversation on screen. In Work, a button at the left of the tabs lists the browsers once there is more than one.
+- You can look at another tab while an agent works: it goes on in its own.
+- An agent that opens a page or a tab no longer takes the typing focus, so what you type stays in the box you type in.
+- Agents can upload files. They give a file straight to the page (`browser_upload`), or drop it on an area that takes dropped files. The Windows file picker, which they couldn't see, no longer opens for an agent's click; it still opens for yours.
+- The pop-up for an agent that waits for you, for an approval or an answer, stays until you answer, look at it or dismiss it. It went after 20 seconds. With several waiting, it says how many more.
+- An agent that hands you a page to sign in on shows a pop-up too, when you are in another app. That, and an agent asking to use an app, now play Work Chat's sound. All of it follows Work Chat's Notifications and Sound settings.
+
 ## 3.3.10 — 2026-12-19
 
 - Work Chat has a new look. Claude’s replies are in a serif (Source Serif 4, bundled), as in the Claude app; your messages, menus and tool steps stay as they were. The conversation fades out just above the box, and small grey text is easier to read in the light theme.

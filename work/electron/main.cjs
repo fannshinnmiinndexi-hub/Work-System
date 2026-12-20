@@ -313,7 +313,7 @@ function watchDownloads(s) {
     if (!record) return;
     // Registered after the handler that chooses where it goes (saveDownload, MiniBrowser's downloads.cjs),
     // so the path is known from the start. One with no path yet waits on someone (a dialog).
-    const entry = { name: item.getFilename(), url: item.getURL(), state: 'progressing', path: '', received: 0, total: item.getTotalBytes(), started: new Date().toISOString() };
+    const entry = { key: browserOf(record, contents.id), name: item.getFilename(), url: item.getURL(), state: 'progressing', path: '', received: 0, total: item.getTotalBytes(), started: new Date().toISOString() };
     const update = () => {
       entry.received = item.getReceivedBytes(); entry.total = item.getTotalBytes(); entry.path = item.getSavePath() || entry.path;
       if (entry.path) entry.name = path.basename(entry.path);
@@ -322,7 +322,8 @@ function watchDownloads(s) {
     update();
     (record.agentDownloads ||= []).push(entry);
     if (record.agentDownloads.length > 50) record.agentDownloads.shift();
-    record.downloadCount = (record.downloadCount || 0) + 1;
+    const counts = record.downloadCounts ||= new Map(); // for each session's browser
+    counts.set(entry.key, (counts.get(entry.key) || 0) + 1);
     item.on('updated', (_e, state) => { entry.state = state; update(); });
     item.once('done', (_e, state) => { entry.state = state; update(); if (state !== 'completed') entry.path = ''; });
   });
@@ -752,7 +753,7 @@ const readOnly = new Set(['app:info', 'fs:readdir', 'fs:read', 'fs:read-piece', 
   'agents:status']);
 // A controlled host's browser panel opens, moves between and closes its pages for the PC in
 // control (remote-browser.cjs) and for Claude's tools; its own keyboard and mouse stay locked.
-const HOST_BROWSER = new Set(['browser:view', 'browser:active', 'agent:panel']);
+const HOST_BROWSER = new Set(['browser:view', 'browser:sets', 'agent:panel']);
 function handleWork(channel, fn) {
   workHandlers.set(channel, fn);
   ipcMain.handle(channel, (e, ...args) => {
@@ -793,6 +794,7 @@ function onWork(channel, fn) {
     // The host's terminals and Chat alert here, on the PC in control (remoteNotify); a terminal
     // closed from here takes its pop-up with it.
     if (remote.mode(r) === 'remote' && channel === 'pty:notify') return remoteNotify(r, ...args);
+    if (remote.mode(r) === 'remote' && channel === 'pty:answered') return answeredAlert(r, args[0], args[1] === true);
     if (remote.mode(r) === 'remote' && channel === 'pty:kill' && remoteAlerts.has(r.win.id)) notifications.closeTerminal(r.win.id, args[0]);
     if (remote.mode(r) === 'remote' && remote.forwards(channel)) {
       if (remote.viewing(r) && !remote.watches(channel)) return; // watching: its typing and sizes stay here
@@ -1002,14 +1004,24 @@ onWork('browser:devtools', (e, id) => {
   const target = (browserPages.get(id) || nativeTabs.get(id))?.content;
   if (target && !target.isDestroyed()) pageDevTools(target);
 });
-onWork('browser:active', (e, id) => {
+// The browsers of this window, one for each session that uses one (browser.js tellMain): which one the
+// panel shows, and each one's pages, with the one showing in it (active) and the one its agent uses (agent).
+onWork('browser:sets', (e, value) => {
   const record = ownRecord(e);
-  if (id !== record.activeBrowserId) browserPermissions.cancel(record);
-  record.activeBrowserId = record.browserPages.has(id) || record.nativeTabs.has(id) ? id : null;
+  if (!value || !Array.isArray(value.sets)) return;
+  const id = n => (Number.isSafeInteger(n) ? n : null);
+  record.browsers = new Map(value.sets.map(s => [String(s.key), { active: id(s.active), agent: id(s.agent), pages: new Set(s.pages) }]));
+  record.shownBrowser = String(value.shown);
+  const active = record.browsers.get(record.shownBrowser)?.active ?? null;
+  if (active !== record.activeBrowserId) browserPermissions.cancel(record);
+  record.activeBrowserId = record.browserPages.has(active) || record.nativeTabs.has(active) ? active : null;
+  agentFrames.refresh(record);
 });
+// The session whose browser holds this page.
+const browserOf = (record, id) => [...record.browsers || []].find(([, b]) => b.pages.has(id))?.[0];
 onWork('browser:place', (e, id, rect, selected) => ownRecord(e).browserPages.get(id)?.place(rect, selected === true));
 
-handleWork('browser:view', (event, action, id, value) => {
+handleWork('browser:view', (event, action, id, value, focus) => {
   const record = miniCaller(event);
   if (action === 'create') {
     // While this window controls another PC, every page is the host's (remote-browser.cjs, shown as
@@ -1031,15 +1043,15 @@ handleWork('browser:view', (event, action, id, value) => {
   const page = record.browserPages.get(id);
   if (action === 'close') return page?.close();
   if (action === 'snapshot') return page?.content.capturePage().then(image => image.isEmpty() ? null : 'data:image/jpeg;base64,' + image.toJPEG(90).toString('base64'));
-  return page?.command(action, value);
+  return page?.command(action, value, focus === true);
 });
 
 // A tab opened from a link on a page in Work follows it into Work as another
 // Work tab, once its first page has loaded far enough to have an address.
-function followNativeTab(record, tab) {
+function followNativeTab(record, tab, opener) {
   const move = () => {
     if (record.win.isDestroyed() || !windows.has(record.win.id) || !canMoveNativeTab(tab)) return;
-    try { moveNativeTab(record, tab, true); } catch (error) { console.error('Could not move the new tab into Work:', error.message); }
+    try { moveNativeTab(record, tab, true, { opener }); } catch (error) { console.error('Could not move the new tab into Work:', error.message); }
   };
   if (canMoveNativeTab(tab)) move();
   else if (!tab.content.isDestroyed()) tab.content.once('did-navigate', move);
@@ -1055,11 +1067,12 @@ function nativeCallbacks(record, id, tab) {
       record.nativeInput?.delete(id);
       if (!record.nativeTabs.delete(id)) return;
       if (record.activeBrowserId === id) record.activeBrowserId = null;
+      for (const b of record.browsers?.values() || []) if (b.pages.delete(id)) { if (b.active === id) b.active = null; if (b.agent === id) b.agent = null; }
       send('mini-browser:native-returned', id);
       // A tab browser_profiles opened goes when it comes back to a MiniBrowser window she doesn't see.
       nativeMini?.returnedFromWork?.(tab);
     },
-    opened: created => followNativeTab(record, created),
+    opened: created => followNativeTab(record, created, id),
     selected: () => send('mini-browser:native-select', id),
   };
 }
@@ -1070,14 +1083,23 @@ function blockNativeInput(content, record) {
   // Input from the PC in control (remote-browser.cjs) and Claude's browser tools (agent-bridge.cjs
   // acting) goes through: CDP mouse events reach before-mouse-event too.
   const block = event => { if (remote.blocksWindow(record) && !content.workRemoteInput && !content.workAgentInput) event.preventDefault(); };
+  // Her own press, wheel or key in the page: an agent using it waits (user-pause.cjs). Moving over it
+  // isn't using it.
+  const USES = new Set(['mouseDown', 'mouseWheel', 'keyDown', 'rawKeyDown']);
+  const watchUser = (event, input) => { if (!event.defaultPrevented && !content.workAgentSending && USES.has(input?.type)) content.workUserAt = Date.now(); };
+  content.prependListener('before-input-event', watchUser);
+  content.prependListener('before-mouse-event', watchUser);
   content.prependListener('before-input-event', block);
   content.prependListener('before-mouse-event', block);
   return () => {
+    content.removeListener('before-input-event', watchUser);
+    content.removeListener('before-mouse-event', watchUser);
     content.removeListener('before-input-event', block);
     content.removeListener('before-mouse-event', block);
   };
 }
-function moveNativeTab(record, tab, keepOthers = false) {
+// `to`: the browser it goes into, by its session (key) or by the page that opened it (opener); else the one shown.
+function moveNativeTab(record, tab, keepOthers = false, to = {}) {
   if (!record || record.win.isDestroyed()) throw new Error('Open a Work window first.');
   if (remote.blocksLocal(record)) throw new Error('Work Remote is using this window.');
   if (!canMoveNativeTab(tab)) throw new Error('Open a website in MiniBrowser first.');
@@ -1089,9 +1111,8 @@ function moveNativeTab(record, tab, keepOthers = false) {
   // Tabs already in Work stay: each Open in Work adds a tab.
   (record.nativeInput ??= new Map()).set(id, blockNativeInput(tab.content, record));
   record.nativeTabs.set(id, moved);
-  record.activeBrowserId = id;
   // Open in Work shows the page alone, without the files panel; a tab that follows a link leaves the layout as it is.
-  record.win.webContents.send('mini-browser:native-moved', { ...moved.state(), browserOnly: !keepOthers });
+  record.win.webContents.send('mini-browser:native-moved', { ...moved.state(), browserOnly: !keepOthers, ...to });
   if (!keepOthers) focusWindow(record.win);
 }
 
@@ -1103,7 +1124,7 @@ function miniProfiles() {
   if (remoteOnly || !nativeMini?.profileList) throw new Error('MiniBrowser is not available in this Work.');
   return nativeMini;
 }
-async function openProfileTab(record, profile, url) {
+async function openProfileTab(record, profile, url, key) {
   const mini = miniProfiles();
   if (record.win.isDestroyed()) throw new Error('Open a Work window first.');
   if (remote.blocksLocal(record) || remote.mode(record) === 'remote') throw new Error('Work Remote is using this window.');
@@ -1132,7 +1153,7 @@ async function openProfileTab(record, profile, url) {
       content.once('destroyed', gone);
     });
     if (record.win.isDestroyed() || !windows.has(record.win.id)) throw new Error('The Work window closed.');
-    moveNativeTab(record, tab, true);
+    moveNativeTab(record, tab, true, { key });
   } catch (error) {
     // The tab was only for Work: it doesn't stay behind in MiniBrowser.
     if (!tab.workDock && !tab.content.isDestroyed() && tab.owner.items.includes(tab)) {
@@ -1279,7 +1300,12 @@ const servers = startDevServers({ recordOf: ownRecord, handleWork });
 const notifications = createTerminalNotifications({ appearance, openTerminal(win, id) {
   focusWindow(win);
   win.webContents.send('pty:open', id);
-} });
+}, openWindow: focusWindow });
+// `looking`: its terminal or conversation is in view; that counts only in the window she is in.
+function answeredAlert(record, id, looking) {
+  if (!looking || lookedAt(record.win)) notifications.answered(record.win.id, id);
+}
+const lookedAt = win => win.isFocused() && !win.isMinimized();
 // The task list (task-manager/DESIGN.md): its floating window (Ctrl+Alt+T), its clock, runs and Check as
 // Work Chat conversations in a folder's window (phoneUnit: opened hidden in the tray if it has none).
 // Not in Work Remote's lite app; on test data only with WORK_TASKS_DREAMING (tasks.cjs findList).
@@ -1295,6 +1321,7 @@ const terminals = startTerminals({
     if (inView && record.win.isFocused() && !record.win.isMinimized()) return;
     if (notifications.add(record.win, id, record.workspace, title, kind, chat)) ringTerminal(record, kind, chat);
   },
+  answered: answeredAlert,
   closeAlert: notifications.closeTerminal,
   // A terminal's output and end go to its window, and to the phones showing that window's Chat.
   monitor: (record, channel, ...args) => { remote.send(record, channel, ...args); phoneLink?.event(record, channel, args); },
@@ -1314,6 +1341,23 @@ function remoteNotify(record, id, title, kind, inView, chat) {
 // Chat's own pop-ups ring from Chat, which decides them itself.
 function ringTerminal(record, kind, chat) {
   if (!chat && !record.win.isDestroyed()) record.win.webContents.send('pty:ring', kind);
+}
+// Work itself asks her something for an agent: to use an app (computer.cjs, a pop-up of its own, which
+// only rings here), or to sign in on a page (the bar over it, and a pop-up here). By Chat's settings.
+const alertsOn = record => record.win.webContents.executeJavaScript("!!window.__app?.chat?.wants('permission')").catch(() => false);
+async function ringFor(record) { if (!record.win.isDestroyed() && await alertsOn(record)) ringTerminal(record, 'permission', false); }
+function handing(record, text) {
+  const { win } = record;
+  let over = false, close = () => {};
+  const seen = () => close();
+  win.on('focus', seen);
+  // The window was just brought up: in front now, the bar is what she sees.
+  Promise.all([alertsOn(record), new Promise(resolve => setTimeout(resolve, 600))]).then(([on]) => {
+    if (over || !on || win.isDestroyed()) return;
+    ringTerminal(record, 'permission', false);
+    if (!lookedAt(win)) close = notifications.handoff(win, text);
+  });
+  return () => { over = true; if (!win.isDestroyed()) win.removeListener('focus', seen); close(); };
 }
 // Tests and ordinary isolated windows must not touch the owner's Claude files.
 // The opt-in preview reads the real catalog but cannot save modes or commands.
@@ -1428,8 +1472,10 @@ phoneLink = createPhoneLink({
   pcName: () => os.hostname(),
   // The window's pages, as pictures on the phone, and her input there (remote-browser.cjs, as through
   // Work Remote; what a page asks, it asks on the PC).
-  browser: (record, args) => remoteBrowser.action(record, (r, method, ...rest) => {
+  // `key`: the conversation the phone shows, whose browser it sees, whatever the PC shows.
+  browser: (record, args, key) => remoteBrowser.action(record, (r, method, ...rest) => {
     if (!['browserPages', 'browser'].includes(method)) throw new Error('Unknown browser view method.');
+    if (typeof key === 'string') { rest.unshift(key); method += 'Of'; }
     return r.win.webContents.executeJavaScript('window.__app.remoteWorkspace.' + method + '(...JSON.parse(' + JSON.stringify(JSON.stringify(rest)) + '))');
   }, Array.isArray(args) ? args : []),
 });
@@ -1582,7 +1628,8 @@ handleWork('claude-manager:launch', (e, config, size, session) => {
 // Computer use (the work-computer tools): off until she turns it on in the browser panel's … menu.
 // The border while an agent uses the computer or a panel of Work's (agent-frame.cjs). Work's page says
 // where a panel in use is, and whether an agent's terminal asks her something.
-const agentFrames = createAgentFrames();
+// A browser's border shows only while the panel shows that session's browser.
+const agentFrames = createAgentFrames({ shows: (record, name, who) => name !== 'browser' || who.key === undefined || who.key === record.shownBrowser });
 const agentTurns = createTurns({ terminals,
   asking: async token => {
     const at = terminals.terminalForToken(token), win = at && windows.get(at.windowId)?.win;
@@ -1590,7 +1637,7 @@ const agentTurns = createTurns({ terminals,
   },
   changed: (token, state, why) => { agentFrames.state(token, state, why); computer.waiting(token, state === 'waiting'); } });
 onWork('agent:panel', (e, name, rect) => agentFrames.placePanel(ownRecord(e), name, rect));
-const computer = createComputer({ state, appearance, terminals, workExecutable, frames: agentFrames, turns: agentTurns,
+const computer = createComputer({ state, appearance, terminals, workExecutable, frames: agentFrames, turns: agentTurns, asks: ringFor,
   inRemote: record => remote.controlled(record) || remote.mode(record) === 'remote' });
 // Start at sign-in (Settings › General): the Run key in the installed Work, a state field elsewhere.
 const signIn = createSignIn({ app, state, workExecutable, real: app.isPackaged && !isolated && !remoteOnly && isWin });
@@ -1632,7 +1679,7 @@ handleWork('computer:clear-log', () => computer.clearLog());
 // Claude's browser and computer-use tools work through Work Remote too: Claude Code runs on the host,
 // and acts on the host's pages and screen while another PC controls it (her ask, 2026-12-03).
 const bridge = startAgentBridge({ workData, fixture: isolated ? workData : undefined, scripts: SCRIPTS, windows, terminals, servers,
-  computer, frames: agentFrames, turns: agentTurns, profiles: { list: () => miniProfiles().profileList(), open: openProfileTab, bookmarks: (p, q) => miniProfiles().profileBookmarks(p, q) },
+  computer, frames: agentFrames, turns: agentTurns, handing, profiles: { list: () => miniProfiles().profileList(), open: openProfileTab, bookmarks: (p, q) => miniProfiles().profileBookmarks(p, q) },
   taskWindow: () => tasks, reveal: (record) => { if (record.win.isMinimized()) record.win.restore(); record.win.show(); record.win.focus(); } });
 const files = startFiles({ handleWork, isAppWindow, senderWindow, sameDir, scripts: SCRIPTS,
   canOperate: e => !remote.blocksLocal(recordOf(e.sender)),

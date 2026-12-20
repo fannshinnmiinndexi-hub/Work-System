@@ -98,6 +98,34 @@ export class TerminalPanel {
     const chat = this.app.chat;
     if (chat && !chat.wants(kind)) return;
     window.cw.pty.notify(t.ptyId, t.title, kind, inView);
+    if (kind === 'permission') this.awaitAnswer(t);
+  }
+
+  // The pop-up for an agent that waits stays until she has answered it or looks at it (Chat's
+  // conversations too: chat.js alert). A question once seen on the screen and gone is answered.
+  awaitAnswer(t) {
+    this.waits ||= new Map();
+    this.waits.set(t, { asked: false });
+    this.waitTimer ||= setInterval(() => {
+      const chat = this.app.chat;
+      for (const [x, w] of this.waits) {
+        const asking = chat.askingOn(x), looking = x.chatId ? chat.inView(x) : this.inView(x);
+        if (asking) w.asked = true;
+        const over = x.exited || !this.owns(x) || (w.asked && !asking);
+        if (over) this.waitOver(x);
+        else if (looking) window.cw.pty.answered(x.ptyId, true); // main: only if she is in this window
+        else if (x.chatId && this.app.phoneHost?.looking(x.chatId)) window.cw.pty.answered(x.ptyId, false); // on her phone
+      }
+    }, 1000);
+  }
+  waitOver(t) {
+    if (!this.waits?.delete(t)) return;
+    if (t.ptyId) window.cw.pty.answered(t.ptyId, false);
+    if (!this.waits.size) { clearInterval(this.waitTimer); this.waitTimer = null; }
+  }
+  inView(t) {
+    return this.active === t && t.el.getClientRects().length > 0
+      && (t.el.checkVisibility?.({ visibilityProperty: true, opacityProperty: true }) ?? true);
   }
 
   byPty(id) { return this.terms.find((x) => x.ptyId === id) || this.background.find((x) => x.ptyId === id); }
@@ -486,16 +514,15 @@ export class TerminalPanel {
     t.clearSpelling = watchSpelling(term, el.querySelector('.xterm-screen'), () => agentPrompt(term, this.findInput(t)), loadDictionary);
     // Main skips the pop-up when this terminal is in view (its tab active, the panel shown) and Work is focused.
     // Seen, not just laid out: in Chat, Work's panels keep their size but are hidden (visibility).
-    const inView = () => this.active === t && t.el.getClientRects().length > 0
-      && (t.el.checkVisibility?.({ visibilityProperty: true, opacityProperty: true }) ?? true);
     for (const code of [9, 777]) term.parser.registerOscHandler(code, data => {
       const kind = terminalNotification(code, data);
       // An old alert in the output a mirror starts with (Work Remote) is not news.
       if (!kind || t.hydrating) return !!kind;
       if (kind === 'permission') t.askedAt = Date.now(); // main.js agentAsking
+      else this.waitOver(t); // it went on, and finished
       // Chat's tabs: Chat decides, by its notification setting (chat.js notify).
       if (t.chatId) this.app.chat?.onTerminalAlert(t, kind);
-      else if (t.ptyId) this.alert(t, kind, inView());
+      else if (t.ptyId) this.alert(t, kind, this.inView(t));
       return true;
     });
     term.onData((d) => {
@@ -681,11 +708,13 @@ export class TerminalPanel {
 
   restart(t) {
     if (!t || t.starting || !this.owns(t)) return;
-    if (t.ptyId) this.killPty(t);
+    const was = t.ptyId;
+    if (was) this.killPty(t);
     t.ptyId = null;
     t.clearSpelling();
     t.term.reset();
-    this.spawn(t).catch(error => this.app.toast(error.message || String(error)));
+    // Its agent's browser tabs stay with it.
+    this.spawn(t).then(() => { if (was && t.ptyId && !t.chatId) this.app.browser?.ended('term:' + was, 'term:' + t.ptyId); }).catch(error => this.app.toast(error.message || String(error)));
   }
 
   remove(t, kill = true) {
@@ -695,6 +724,7 @@ export class TerminalPanel {
     if (kill && t.ptyId) this.killPty(t);
     t.clearSpelling();
     window.removeEventListener('mouseup', t.mouseup, true);
+    if (kill && t.ptyId && !t.chatId) this.app.browser?.ended('term:' + t.ptyId); // its agent's tabs stay, with no session
     t.ptyId = null;
     t.term.dispose(); t.el.remove();
     list.splice(i, 1);
@@ -709,6 +739,7 @@ export class TerminalPanel {
     this.hideSelBar();
     this.terms.forEach((x) => (x.el.style.display = x === t ? '' : 'none'));
     this.renderTabs();
+    this.app.browser?.follow(); // its agent's browser, if it has one
     requestAnimationFrame(() => { if (this.active === t) { this.fitNow(t); if (focus) t.term.focus(); } });
   }
 

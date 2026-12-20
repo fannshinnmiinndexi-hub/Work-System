@@ -4,7 +4,7 @@
 // at a time holds the mouse and keyboard; the pop-up names it; Stop holds until the user types in
 // its terminal; password fields and Windows' own keys are refused; the activity log never keeps
 // typed text. THIS MOVES THE REAL POINTER AND TYPES: run it only while nobody uses the PC, and
-// don't touch the mouse or keyboard meanwhile (that would stop the agent, as it should).
+// don't touch the mouse or keyboard meanwhile (that would pause the agent, as it should).
 // Disposable data only, as in work-computer.test.cjs. `npm.cmd run test:computer-input`.
 const { _electron } = require('playwright-core');
 const assert = require('node:assert/strict');
@@ -148,7 +148,7 @@ test('an agent approved to use clicks a button through Work, and the pop-up name
   await until(() => /clicked/.test(printed), 'The button did not run its click handler.');
   const popup = await controlPage();
   await until(async () => await controlShown() && /is using the mouse and keyboard in desktop-fixture/.test(await popup.locator('#rows').innerText().catch(() => '')), 'The pop-up did not name the agent.');
-  assert.equal(await popup.locator('#hint').isVisible(), true, 'It says the mouse and keys stop it');
+  assert.equal(await popup.locator('#hint').isVisible(), true, 'It says the mouse and keys pause it');
   assert.equal((await work.evaluate(() => window.cw.computer.status())).control, 'an agent');
 });
 

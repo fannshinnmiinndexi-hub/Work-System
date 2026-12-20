@@ -10,6 +10,7 @@
 const { clipboard, dialog } = require('electron');
 const { createHash } = require('node:crypto');
 const path = require('node:path');
+const filePicker = require('./file-picker.cjs');
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const TAB_OPS = new Set(['new', 'navigate', 'activate', 'close', 'command', 'move']);
@@ -107,6 +108,7 @@ function createRemoteBrowser({ pageFor, pagesOf = () => [], controlled = () => f
           .then(a => (dialogs.get(content) === id ? send('Page.handleJavaScriptDialog', { accept: !!a?.accept, promptText: typeof a?.text === 'string' ? a.text : undefined }) : null))
           .catch(() => {}); // closed meanwhile (the page went on, or the session ended)
       } else if (method === 'Page.fileChooserOpened') {
+        if (filePicker.agentsOwn(content)) return; // an agent's click: it gives the files itself (browser_upload)
         const multiple = params.mode === 'selectMultiple';
         const chosen = owner && controlled(owner)
           // Her files, uploaded into the host's folder first (browser-mirror.js): their paths there,
@@ -117,8 +119,7 @@ function createRemoteBrowser({ pageFor, pagesOf = () => [], controlled = () => f
           .catch(() => {});
       }
     });
-    send('Page.enable').catch(() => {});
-    send('Page.setInterceptFileChooserDialog', { enabled: true }).catch(() => {});
+    filePicker.hold(content, 'remote').catch(() => {});
   }
 
   function watch(content) {
@@ -287,7 +288,7 @@ function createRemoteBrowser({ pageFor, pagesOf = () => [], controlled = () => f
         const content = p?.content;
         if (!content || content.isDestroyed() || watched.get(content) !== record) continue;
         watched.set(content, null);
-        content.debugger.sendCommand('Page.setInterceptFileChooserDialog', { enabled: false }).catch(() => {});
+        filePicker.free(content, 'remote');
       }
     },
     async action(record, view, args) {

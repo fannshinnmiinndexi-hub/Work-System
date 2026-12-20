@@ -6,20 +6,24 @@ const path = require('path');
 const os = require('os');
 const { createHash } = require('crypto');
 const [action, arg, value, third] = process.argv.slice(2);
-const USAGE = 'Run in the Work terminal: node "$env:WORKSPACE_BROWSER_CLI" inspect [offset] [elementOffset] | screenshot [file.png] [pane] | click <target> [expected text] | fill <target> <value> | scroll [down|up|top|bottom|left|right|<ref>] [pages] [pane] | navigate <URL|back|forward> [expected text] | press <key> [target] | type <text> [target] | wait <text=…|selector> [seconds] [previous value] | tabs [list|new [URL]|select <n>|close <n>|downloads] | profiles [list|open <URL> [profile]|bookmarks [query] [profile]|handoff [message] [seconds]] | console [errors] [clear]\n<target> is a ref number from inspect, text=<visible text>, or a CSS selector. A pane is a scrollPanes ref or a CSS selector.';
-if (!process.env.WORKSPACE_BROWSER_TOKEN || !['inspect', 'screenshot', 'click', 'fill', 'scroll', 'navigate', 'press', 'type', 'wait', 'tabs', 'profiles', 'console', 'open-panel', 'servers', 'start-server'].includes(action)) {
+const USAGE = 'Run in the Work terminal: node "$env:WORKSPACE_BROWSER_CLI" inspect [offset] [elementOffset] | screenshot [file.png] [pane] | click <target> [expected text] | fill <target> <value> | upload <file>[|<file>…] [target] | drop <file>[|<file>…] <target> | scroll [down|up|top|bottom|left|right|<ref>] [pages] [pane] | navigate <URL|back|forward> [expected text] | press <key> [target] | type <text> [target] | wait <text=…|selector> [seconds] [previous value] | tabs [list|new [URL]|select <n>|close <n>|downloads] | profiles [list|open <URL> [profile]|bookmarks [query] [profile]|handoff [message] [seconds]] | console [errors] [clear]\n<target> is a ref number from inspect, text=<visible text>, or a CSS selector. A pane is a scrollPanes ref or a CSS selector.';
+if (!process.env.WORKSPACE_BROWSER_TOKEN || !['inspect', 'screenshot', 'click', 'fill', 'upload', 'drop', 'scroll', 'navigate', 'press', 'type', 'wait', 'tabs', 'profiles', 'console', 'open-panel', 'servers', 'start-server'].includes(action)) {
   console.error(USAGE + '\nOther commands: open-panel | servers | start-server <name>');
   process.exit(1);
 }
 // A target is a ref (a number), text=<text>, or a CSS selector.
 const target = (t, labelKey = 'text') => (t == null ? {} : /^\d+$/.test(t) ? { ref: Number(t) } : t.startsWith('text=') ? { [labelKey]: t.slice(5) } : { selector: t });
 const pane = (t) => t == null ? {} : /^\d+$/.test(t) ? { paneRef: Number(t) } : { paneSelector: t };
+const files = (list) => (list || '').split('|').map(f => f.trim()).filter(Boolean).map(f => path.resolve(f));
 const expect = (text) => text ? { expect: { text } } : {};
 const call = {
   inspect: () => ['browser_inspect', { offset: Number(arg) || 0, elementOffset: Number(value) || 0 }],
   screenshot: () => ['browser_screenshot', pane(value)],
   click: () => ['browser_click', { ...target(arg), ...expect(value) }],
   fill: () => ['browser_fill', { ...target(arg, 'label'), value }],
+  // Paths from this terminal's folder; | can't be in a file's name.
+  upload: () => ['browser_upload', { files: files(arg), ...target(value) }],
+  drop: () => ['browser_upload', { files: files(arg), ...target(value), drop: true }],
   scroll: () => ['browser_scroll', /^\d+$/.test(arg || '') ? { ref: Number(arg) } : { direction: arg || 'down', pages: Number(value) || 1, ...pane(third) }],
   navigate: () => ['browser_navigate', { url: arg, ...expect(value) }],
   'open-panel': () => ['browser_open_panel', {}],

@@ -5,14 +5,29 @@ import { normalizeUrl } from './browser-address.mjs';
 // Chat (chat/chat.js) covers the panels, except while they're open on its right.
 const chatCovers = () => document.body.classList.contains('chat-on') && !document.body.classList.contains('chat-right');
 
+// Each session has its own browser (her ask, 2026-12-20: "each session has its own browser and they can
+// run in parallel"): a set of tabs, by its key. A Chat conversation's is its ID (NEW on the start page,
+// until a message makes it one), a terminal's agent's 'term:' and its terminal. The panel shows one set:
+// the conversation's on screen in Chat; in Work the last one shown, or the agent's whose terminal tab she
+// picks; the button with the number shows any. FREE holds tabs of no session (opened in Work, or left by
+// a closed terminal), and the first session that uses or shows a browser takes them.
+// In a set, `active` is the tab that shows, and `agent` the one its agent works in until it has finished
+// its reply: she can look at another tab meanwhile.
+const FREE = '', NEW = 'new';
+const makeSet = (key) => ({ key, tabs: [], active: null, agent: null });
+
 export class BrowserPanel {
   constructor(app) {
     this.app = app;
-    this.tabs = [];
+    this.set = makeSet(FREE); // the one shown
+    this.sets = new Map([[FREE, this.set]]);
+    this.aside = null; // the shown set's key while a Work Remote session has its tabs set aside (remote/workspace.js)
+    this.handoffs = new Map(); // a session's key -> its sign-in bar (agentHandoff)
     this.nativeTabs = new Map();
-    this.active = null;
+    this.setsBtn = h('button.browser-sets', { type: 'button', hidden: true, title: 'Browsers of this window’s sessions', 'aria-label': 'Browsers of this window’s sessions', onclick: () => this.setsMenu() });
     this.tabStrip = h('div.ptabs.browser-tabs', { role: 'tablist', 'aria-label': 'Browser tabs' });
     this.headerEl = h('div.phead', null,
+      this.setsBtn,
       this.tabStrip,
       iconButton('plus', 'New tab', () => this.newTab(), { cls: 'add-btn' }),
       h('div.phead-spacer'),
@@ -41,8 +56,8 @@ export class BrowserPanel {
       if (e.key === 'F12' && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) { e.preventDefault(); this.devTools(); }
     });
     const update = state => {
-      const tab = this.tabs.find(t => t.id === state.id);
-      if (!tab || tab.mirror) return; // a host's page through Work Remote (remote/browser-mirror.js)
+      const tab = this.allTabs().find(t => t.id === state.id && !t.mirror);
+      if (!tab) return; // a host's page through Work Remote (remote/browser-mirror.js)
       const newTab = state.url === 'about:blank';
       const repaint = tab.title !== (state.title || 'New tab') || tab.loading !== state.loading || tab.favicon !== state.favicon;
       const wasBlank = this.isBlank(tab);
@@ -50,7 +65,7 @@ export class BrowserPanel {
       tab.blank.style.display = newTab && !tab.native ? '' : 'none';
       if (newTab && !tab.native && !wasBlank) { this.renderBlank(tab); this.refreshServers(); }
       if (tab === this.active) { this.syncNav(); this.placeNative(); }
-      if (repaint) this.renderTabs();
+      if (repaint && this.tabs.includes(tab)) this.renderTabs();
     };
     window.cw.browser.onState(update);
     window.cw.miniBrowser.onNativeState(update);
@@ -58,20 +73,142 @@ export class BrowserPanel {
     // A tab selected in MiniBrowser is selected here too.
     window.cw.miniBrowser.onNativeSelect(id => {
       const tab = this.nativeTabs.get(id);
-      if (tab && this.active !== tab) this.activate(tab);
+      if (tab && this.setOf(tab)?.active !== tab) this.activate(tab);
     });
     window.cw.miniBrowser.onNativeReturned(id => {
       const tab = this.nativeTabs.get(id);
       if (!tab) return;
       this.nativeTabs.delete(id);
-      this.closeTab(tab, this.app.api.getPanel('browser') && !tab.agentClosing);
+      this.closeTab(tab, this.app.api.getPanel('browser') && !tab.agentClosing && this.tabs.includes(tab));
     });
-    window.cw.browser.onOpenTab(url => this.agentNewTab(url));
+    // A link to a new window: a tab beside the page it is on.
+    window.cw.browser.onOpenTab((url, opener, hers) => {
+      const set = this.setOf(this.allTabs().find(t => t.id === opener && !t.mirror)) || this.set;
+      // Hers takes the typing focus once it's there; an agent's click never does.
+      if (hers) this.newTab(url, false, set, false, true);
+      else if (set.agent?.id === opener) this.forAgent(set, this.newTab(url, false, set, true));
+      else this.newTab(url, false, set);
+    });
     // Servers registered in <folder>/.work/launch.json and .claude/launch.json, listed on each new tab.
     this.serverData = null;
     this.starting = new Set();
     this.serverErrors = new Map();
     window.cw.fs.onChanged((_type, p) => { if (/[\\/]\.(work|claude)[\\/]launch\.json$/i.test(p)) this.refreshServers(); });
+  }
+
+  // ---- sessions' browsers ----
+  get tabs() { return this.set.tabs; }
+  set tabs(list) { this.set.tabs = list; }
+  get active() { return this.set.active; }
+  set active(tab) { this.set.active = tab; }
+  allTabs() { return [...this.sets.values()].flatMap((s) => s.tabs); }
+  setOf(tab) { return tab && [...this.sets.values()].find((s) => s.tabs.includes(tab)); }
+
+  ownSet(key) {
+    if (!this.sets.has(key)) this.sets.set(key, makeSet(key));
+    return this.sets.get(key);
+  }
+  // A session's own, made when it first has one. Without tabs, it takes those of no session.
+  setFor(key) {
+    let set = this.ownSet(key);
+    const free = this.sets.get(FREE);
+    if (key !== FREE && !set.tabs.length && free?.tabs.length) {
+      this.sets.delete(FREE);
+      free.key = key;
+      this.sets.set(key, free);
+      if (this.set === set) this.set = free;
+      set = free;
+      this.renderTabs();
+      this.tellMain();
+    }
+    return set;
+  }
+
+  // Which page main's browser tools act on, and which browser shows.
+  tellMain() {
+    if (this.mirroring) return;
+    const id = (t) => (t && !t.mirror ? t.id ?? null : null);
+    window.cw.browser.sets({ shown: this.set.key, sets: [...this.sets.values()].map((s) =>
+      ({ key: s.key, active: id(s.active), agent: id(s.agent), pages: s.tabs.map(id).filter((x) => x !== null) })) });
+  }
+
+  show(set) {
+    if (this.mirroring || this.aside !== null || this.set === set) return;
+    const left = this.set;
+    this.set = set;
+    this.tidy(left);
+    for (const t of this.allTabs()) t.host.classList.toggle('hidden', t !== set.active);
+    for (const [key, x] of this.handoffs) x.bar.hidden = key !== set.key;
+    if (this.app.api?.getPanel('browser')) this.ensureOne(undefined, false);
+    this.refreshServers();
+    this.renderTabs();
+    this.syncNav();
+    this.placeNative();
+    this.tellMain();
+  }
+  // A browser left with only an empty new tab lets go of it.
+  tidy(set) {
+    if (set.agent || this.handoffs.has(set.key) || set.tabs.some((t) => t.native || t.loading || !this.isBlank(t))) return;
+    for (const t of set.tabs.splice(0)) { this.command(t, 'close'); t.host.remove(); }
+    set.active = null;
+    if (set !== this.set) this.sets.delete(set.key);
+  }
+
+  // The panel follows the conversation on screen (chat.js); in Work, the terminal tab she picks, when its
+  // agent has a browser.
+  follow() {
+    if (this.mirroring || this.aside !== null || this.app.phoneUI) return;
+    const key = this.app.chatOn ? this.app.chat?.browserKey() : this.termKey(this.app.terminal?.active);
+    if (key && (this.app.chatOn || this.sets.get(key)?.tabs.length)) this.show(this.setFor(key));
+  }
+  termKey(t) { return t ? t.chatId || (t.ptyId ? 'term:' + t.ptyId : null) : null; }
+  // The start page's browser goes with the conversation its first message makes.
+  began(id) {
+    const set = this.sets.get(NEW);
+    if (!set || this.mirroring || this.aside !== null) return;
+    this.sets.delete(NEW);
+    if (this.sets.get(id)?.tabs.length) return this.sets.set(NEW, set);
+    set.key = id;
+    this.sets.set(id, set);
+    this.tellMain();
+  }
+  // A session is gone: its tabs stay, with the session given or with none.
+  ended(key, to = FREE) {
+    const set = this.sets.get(key);
+    if (!set || key === to) return;
+    this.handoffs.get(key)?.end('cancel');
+    set.agent = null;
+    const other = this.sets.get(to);
+    this.sets.delete(key);
+    if (!other?.tabs.length) {
+      set.key = to;
+      this.sets.set(to, set);
+      if (this.set === other) this.set = set;
+    } else {
+      other.tabs.push(...set.tabs);
+      if (this.set === set) { this.set = other; if (set.active) other.active = set.active; }
+      for (const t of this.allTabs()) t.host.classList.toggle('hidden', t !== this.set.active);
+    }
+    this.renderTabs();
+    this.syncNav();
+    this.placeNative();
+    this.tellMain();
+  }
+
+  // The button with the number, once several sessions here have a browser: each one, by its name.
+  shownSets() { return [...this.sets.values()].filter((s) => s === this.set || s.tabs.length); }
+  nameOf(set) {
+    if (set.key === FREE) return 'No session';
+    if (set.key === NEW) return 'New conversation';
+    if (set.key.startsWith('term:')) {
+      const t = this.app.terminal.byPty(Number(set.key.slice(5))), n = this.app.terminal.terms.indexOf(t);
+      return t?.title ? t.title + (n > 0 ? ` (terminal ${n + 1})` : '') : 'A terminal’s agent';
+    }
+    const S = this.app.chat?.sessions.get(set.key);
+    return S ? this.app.chat.titleOf(S) : 'A conversation';
+  }
+  setsMenu() {
+    popupMenu(this.setsBtn, this.shownSets().map((s) => ({ label: this.nameOf(s), icon: s === this.set ? 'check' : 'globe', action: () => this.show(s) })));
   }
 
   // Native views sit above the HTML. Menus get a view of their own.
@@ -81,7 +218,7 @@ export class BrowserPanel {
     if (this.tracking) return;
     this.tracking = true;
     const track = () => {
-      if (!this.tabs.length) { this.tracking = false; return; }
+      if (!this.allTabs().length) { this.tracking = false; return; }
       this.placeNative();
       requestAnimationFrame(track);
     };
@@ -89,48 +226,101 @@ export class BrowserPanel {
   }
 
   // Tab operations do not mount Dockview or focus the address bar.
-  agentTabs() {
-    return this.tabs.map((t, index) => ({ index, title: t.title || '', url: t.url || '', active: t === this.active, fromMiniBrowser: !!t.native }));
+  // `key`: the agent's session, from its terminal (agentKey); its tools see and use only its own tabs.
+  agentKey(ptyId) {
+    const key = this.termKey(this.app.terminal.byPty(ptyId)) || 'term:' + ptyId;
+    this.setFor(key);
+    return key;
   }
-  agentOpenPanel() {
+  // The tab it works in: the one showing in its browser as it starts, then its own until it has finished.
+  agentStart(key) {
+    const set = this.setFor(key);
+    if (!set.agent && set.active) { set.agent = set.active; this.tellMain(); }
+    return set.agent?.id ?? null;
+  }
+  agentDone(key) {
+    const set = this.sets.get(key);
+    if (set?.agent) { set.agent = null; this.tellMain(); }
+  }
+  forAgent(set, tab) {
+    const along = !set.agent || set.active === set.agent; // she isn't looking at another one
+    set.agent = tab;
+    if (along || !set.active) this.activate(tab);
+    else { this.placeNative(); if (set === this.set) this.renderTabs(); this.tellMain(); }
+    // In Work: the first browser there is, or that of the terminal tab she's in.
+    if (!this.app.chatOn && (!this.set.tabs.length || this.termKey(this.app.terminal.active) === set.key)) this.show(set);
+    return tab;
+  }
+  agentTabs(key) {
+    const set = this.setFor(key), its = set.agent || set.active;
+    return set.tabs.map((t, index) => ({ index, title: t.title || '', url: t.url || '', active: t === its, fromMiniBrowser: !!t.native,
+      ...(its !== set.active && t === set.active ? { userIsLookingAtThis: true } : {}) }));
+  }
+  agentOpenPanel(key) {
     this.app.showPanel('browser', { focusBrowserAddress: false }); // in Chat, on its right, which opens too
+    if (key !== undefined && !this.app.chatOn) this.show(this.setFor(key)); // in Chat, the conversation's on screen
     if (this.app.remote?.mode === 'controlled') (this.app.remoteAsks ||= []).push({ panel: 'browser', op: 'open' }); // main.js agentPanel
     return { opened: true };
   }
-  async agentNewTab(url = 'about:blank') {
-    const t = this.newTab(url, false);
+  async agentNewTab(key, url = 'about:blank') {
+    const set = this.setFor(key);
+    const t = this.forAgent(set, this.newTab(url, false, set, true));
     await t.created;
     return t.id ?? null;
   }
-  agentSelect(index) { const t = this.tabs[index]; if (!t) return null; this.activate(t); return this.agentTabs(); }
+  agentSelect(key, index) { const set = this.setFor(key), t = set.tabs[index]; if (!t) return null; this.forAgent(set, t); return this.agentTabs(key); }
   // Sign-in handoff (browser_profiles handoff): a bar over the page says what the agent needs; the
   // user signs in, then Continue gives the tab back to the agent (Cancel says they won't).
-  agentHandoff(text) {
-    this.agentHandoffEnd();
+  // Its browser shows for that, also beside another conversation, and then what showed before comes back.
+  agentHandoff(key, text) {
+    this.agentHandoffEnd(key);
+    const before = this.set, set = this.setFor(key);
+    if (set.agent && set.active !== set.agent) this.activate(set.agent);
     return new Promise((resolve) => {
-      const end = (answer) => { bar.remove(); this.handoff = null; resolve(answer); };
+      const end = (answer) => {
+        bar.remove();
+        this.handoffs.delete(key);
+        resolve(answer);
+        if (this.set.key !== key || before === set) return;
+        const next = [...this.handoffs.keys()].map((k) => this.sets.get(k)).find(Boolean) || ([...this.sets.values()].includes(before) ? before : null);
+        if (next) this.show(next); else this.follow();
+      };
       const bar = h('div.handoff-bar', { role: 'status' },
         h('span.handoff-text', { text: `Claude is waiting: ${text}` }),
         h('button.btn.primary', { type: 'button', onclick: () => end('continue') }, 'Continue'),
         h('button.btn', { type: 'button', onclick: () => end('cancel') }, 'Cancel'));
-      this.handoff = { bar, end };
+      this.handoffs.set(key, { bar, end });
       this.stack.before(bar);
+      this.show(set);
     });
   }
-  agentHandoffEnd() { this.handoff?.end('timeout'); }
-  async agentClose(index) {
-    const t = this.tabs[index];
+  agentHandoffEnd(key) { this.handoffs.get(key)?.end('timeout'); }
+  async agentClose(key, index) {
+    const t = this.setFor(key).tabs[index];
     if (!t) return null;
     await this.closeTab(t, false);
-    return this.agentTabs();
+    return this.agentTabs(key);
+  }
+  // Only the tab with this page, whatever its place now.
+  async agentClosePage(id) {
+    const t = this.allTabs().find((x) => x.id === id && !x.mirror);
+    if (t) await this.closeTab(t, false);
   }
 
   nativeCommand(action, value) {
     return window.cw.miniBrowser.native(action, value).catch(error => this.app.toast(error.message));
   }
 
-  showMovedTab({ browserOnly, ...state }) {
+  showMovedTab({ browserOnly, key, opener, ...state }) {
     if (this.nativeTabs.has(state.id)) return;
+    // One an agent opened with a profile, or a link's on a page in some session's browser: there.
+    const from = opener && this.setOf(this.allTabs().find((t) => t.id === opener && !t.mirror));
+    const set = key !== undefined ? this.setFor(key) : from;
+    if (set) {
+      const tab = this.nativeTab(state, set);
+      if (key !== undefined || set.agent?.id === opener) this.forAgent(set, tab); else this.activate(tab);
+      return;
+    }
     if (browserOnly && !this.app.api.getPanel('browser')) this.app.addPanel('browser');
     // Open in Work: only the browser, so the files button is off. The files panel keeps its tabs for when it comes back.
     if (browserOnly && this.app.api.getPanel('files')) this.app.closePanel('files');
@@ -140,13 +330,13 @@ export class BrowserPanel {
     if (placeholder) this.closeTab(placeholder);
   }
 
-  nativeTab(state) {
+  nativeTab(state, set = this.set) {
     const blank = h('div', { style: { display: 'none' } });
     const host = h('div.wv-host.mini-native-slot', null, blank);
     const tab = { ...state, host, blank, native: true };
     this.nativeTabs.set(tab.id, tab);
     this.stack.append(host);
-    this.tabs.push(tab);
+    set.tabs.push(tab);
     this.trackPages();
     return tab;
   }
@@ -164,10 +354,11 @@ export class BrowserPanel {
     const covered = !resizing && (!!document.querySelector('.popup-menu, .prompt-overlay'));
     // With the bars hidden, a peeking title bar pushes the page down without resizing it.
     const bar = document.body.classList.contains('bars-hidden') ? document.getElementById('titlebar').getBoundingClientRect().bottom : 0;
-    for (const tab of this.tabs) {
+    for (const set of this.sets.values()) for (const tab of set.tabs) {
       if (!tab.id || tab.mirror || (tab.native && remote)) continue;
-      const selected = this.active === tab;
-      const showing = selected && tab.host.isConnected && !this.isBlank(tab) && tab.host.getClientRects().length;
+      // A page of a browser not shown keeps a size of its own; MiniBrowser follows only the one she sees.
+      const selected = (set.active === tab || set.agent === tab) && (set === this.set || !tab.native);
+      const showing = set === this.set && set.active === tab && tab.host.isConnected && !this.isBlank(tab) && tab.host.getClientRects().length;
       if (!covered && tab.snapshot) this.unfreeze(tab);
       if (covered && showing && !tab.snapshot) this.freeze(tab);
       const obscured = gate || resizing || (covered && tab.snapshot?.ready);
@@ -201,9 +392,9 @@ export class BrowserPanel {
   isBlank(t) { return t.blank.style.display !== 'none'; }
 
   async refreshServers() {
-    if (!this.tabs.some((t) => this.isBlank(t))) return;
+    if (!this.allTabs().some((t) => this.isBlank(t))) return;
     try { this.serverData = await window.cw.servers.list(); } catch { this.serverData = { servers: [] }; }
-    for (const t of this.tabs) if (this.isBlank(t)) this.renderBlank(t);
+    for (const t of this.allTabs()) if (this.isBlank(t)) this.renderBlank(t);
   }
 
   renderBlank(t) {
@@ -349,7 +540,7 @@ export class BrowserPanel {
               if (!all) {
                 const ok = await this.app.choose({ title: 'Approve every app?',
                   text: 'Agents in Work’s terminals then get any app they ask for, to look at or to use, without the pop-up: browsers too, where you are signed in to mail, shops and banks. '
-                    + 'Apps you never share and Work’s own windows stay out. You still see which agent is using which app, with Stop, and moving the mouse or pressing a key stops it. '
+                    + 'Apps you never share and Work’s own windows stay out. You still see which agent is using which app, with Stop, and using the mouse or keyboard yourself pauses it. '
                     + 'Turning this off ends what it approved.',
                   buttons: ['Approve every app', 'Cancel'] });
                 if (ok !== 0) return;
@@ -362,8 +553,8 @@ export class BrowserPanel {
           parts.push(h('div.at-section', null,
             h('div.at-switch-row', null, h('span.at-name', { text: 'Computer use' }), toggle),
             h('div.at-note', { text: (!on ? 'Off. Agents can’t see or use other apps.'
-              : all ? 'Agents get any app they ask for, browsers included, without the pop-up; moving the mouse stops them.'
-                : 'Agents can ask to see or use other apps; each app needs your OK in a pop-up, and moving the mouse stops them.') + using }),
+              : all ? 'Agents get any app they ask for, browsers included, without the pop-up; using the mouse or keyboard yourself pauses them.'
+                : 'Agents can ask to see or use other apps; each app needs your OK in a pop-up, and using the mouse or keyboard yourself pauses them.') + using }),
             on ? h('div.at-switch-row.at-sub', null, h('span.at-name', { text: 'Approve every app' }), allToggle) : null,
             on ? h('div.at-note', { text: all ? 'On: no pop-up to OK an app. Apps you never share and Work’s own windows stay out.' : 'Off: each app needs your OK.' }) : null,
             on ? this.notNowPart(settings.notNow, render) : null,
@@ -473,40 +664,41 @@ export class BrowserPanel {
   // does goes there.
   get mirroring() { return !!this.mirror?.on; }
 
-  command(tab, action, value) {
+  command(tab, action, value, focus = false) {
     if (!tab?.id) return;
     if (tab.mirror) return this.mirroring && action !== 'close' ? this.mirror.command(tab, action) : undefined;
     if (tab.native && this.app.remote.mode !== 'remote') return this.nativeCommand(action, { id: tab.id, value });
-    return window.cw.browser.view(action, tab.id, value).catch(error => this.app.toast(error.message));
+    return window.cw.browser.view(action, tab.id, value, focus).catch(error => this.app.toast(error.message));
   }
 
-  makeTab(url) {
+  makeTab(url, set = this.set) {
     const blank = h('div.newtab');
     const host = h('div.wv-host', null, blank);
     const t = { host, blank, title: 'New tab', favicon: null, url, loading: false };
     blank.style.display = url === 'about:blank' ? '' : 'none';
     this.stack.append(host);
-    this.tabs.push(t);
+    set.tabs.push(t);
     if (url === 'about:blank') { this.renderBlank(t); this.refreshServers(); }
     this.trackPages();
     return t;
   }
 
-  newTab(url = 'about:blank', focusAddress = true) {
-    if (this.mirroring) {
+  // `quiet`: made, not selected (an agent's: forAgent). `focusPage`: hers, so its page takes the typing focus.
+  newTab(url = 'about:blank', focusAddress = true, set = this.set, quiet = false, focusPage = focusAddress) {
+    if (this.mirroring && set === this.set) {
       this.mirror.newTab(url);
       if (focusAddress && url === 'about:blank') setTimeout(() => this.addr.isConnected && this.addr.focus(), 50);
       return null;
     }
-    const t = this.makeTab(url);
+    const t = this.makeTab(url, set);
     t.created = window.cw.browser.view('create').then(id => {
       t.id = id;
-      if (!this.tabs.includes(t)) return this.command(t, 'close');
-      this.command(t, 'navigate', t.url);
-      if (this.active === t) window.cw.browser.setActive(id);
+      if (!this.setOf(t)) return this.command(t, 'close');
+      this.tellMain(); // whose it is, before it loads
+      this.command(t, 'navigate', t.url, focusPage);
       this.placeNative();
     }).catch(error => { this.closeTab(t, false); this.app.toast(error.message); });
-    this.activate(t);
+    if (quiet) t.host.classList.add('hidden'); else this.activate(t);
     if (focusAddress && url === 'about:blank') setTimeout(() => { if (this.active === t && this.addr.isConnected) this.addr.focus(); }, 50);
     return t;
   }
@@ -522,7 +714,7 @@ export class BrowserPanel {
     this.active.url = url;
     const t = this.active;
     if (t.mirror) this.mirror.navigate(t, url);
-    else this.command(t, 'navigate', url);
+    else this.command(t, 'navigate', url, true);
     const wasBlank = this.isBlank(t);
     t.blank.style.display = url === 'about:blank' ? '' : 'none';
     if (url === 'about:blank' && !wasBlank) this.refreshServers();
@@ -531,10 +723,13 @@ export class BrowserPanel {
 
   activate(t) {
     if (t?.mirror) return this.mirroring && this.mirror.activate(t);
-    this.active = t;
-    window.cw.browser.setActive(t.id ?? null);
-    this.tabs.forEach((x) => x.host.classList.toggle('hidden', x !== t));
+    const set = this.setOf(t);
+    if (!set) return;
+    set.active = t;
+    this.tellMain();
+    set.tabs.forEach((x) => x.host.classList.toggle('hidden', x !== t || set !== this.set));
     this.placeNative();
+    if (set !== this.set) return;
     if (this.isBlank(t)) this.refreshServers();
     this.renderTabs();
     this.syncNav();
@@ -547,18 +742,22 @@ export class BrowserPanel {
       t.agentClosing = !restore;
       return this.nativeCommand('close', { id: t.id });
     }
-    const i = this.tabs.indexOf(t);
-    if (i < 0) return;
-    this.tabs.splice(i, 1);
+    const set = this.setOf(t);
+    if (!set) return;
+    const i = set.tabs.indexOf(t);
+    set.tabs.splice(i, 1);
+    if (set.agent === t) set.agent = null;
     if (!t.native) this.command(t, 'close');
     t.host.remove();
-    if (this.active === t) {
-      const next = this.tabs[i] || this.tabs[i - 1];
-      if (next) this.activate(next);
-      else if (restore) this.newTab();
-      else { this.active = null; window.cw.browser.setActive(null); this.renderTabs(); this.syncNav(); }
+    if (set.active === t) {
+      const next = set.tabs[i] || set.tabs[i - 1];
+      if (next) return this.activate(next);
+      set.active = null;
+      if (restore) { this.newTab(undefined, true, set); return; }
+      if (set === this.set) this.syncNav();
     }
-    else this.renderTabs();
+    this.tellMain();
+    this.renderTabs();
   }
 
   syncNav() {
@@ -583,6 +782,9 @@ export class BrowserPanel {
   }
 
   renderTabs() {
+    const several = this.mirroring ? 0 : this.shownSets().length;
+    this.setsBtn.hidden = several < 2;
+    this.setsBtn.replaceChildren(icon('globe', 14), String(several));
     this.tabStrip.replaceChildren(...this.tabs.map((t) => {
       const fav = t.loading ? h('span.fav.spin', null, icon('loader', 14)) : t.favicon ? h('img.fav', { src: t.favicon, draggable: 'false', onerror: (e) => e.target.replaceWith(icon('globe', 14)) }) : h('span.fav', null, icon('globe', 14));
       const el = h('div.ptab' + (t === this.active ? '.active' : ''), { title: t.title, role: 'tab', tabindex: '0', draggable: 'true', 'data-tab-id': t.id, 'aria-selected': String(t === this.active) }, fav, h('span.ptab-label', { text: t.title || t.url }));
